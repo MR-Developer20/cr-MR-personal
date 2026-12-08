@@ -32,6 +32,8 @@
 #include "reader/RemoteTurnGate.h"
 #include "settings/OpdsServerListActivity.h"
 #include "settings/SettingsListActivity.h"
+#include "todo/TodoBleSync.h"
+#include "todo/TodoListActivity.h"
 #include "util/BmpViewerActivity.h"
 #include "util/FrontlightPanelActivity.h"
 #include "util/FullScreenMessageActivity.h"
@@ -163,6 +165,11 @@ void ActivityManager::loop() {
   }
 
   while (pendingAction != PendingAction::None) {
+    // A to-do sync holds the Bluetooth stack too: cancel it and change screens once it has let go.
+    if (pendingAction != PendingAction::ReplaceForSleep && todosync::active()) {
+      todosync::stop(0);
+      return;
+    }
     // The page turner's radio gives its heap back before the next screen allocates. Its teardown
     // can span loop passes and runs outside the render lock.
     if (pendingAction != PendingAction::ReplaceForSleep &&
@@ -337,6 +344,8 @@ void ActivityManager::goToPlugins() {
   replaceActivity(std::make_unique<PluginCatalogActivity>(renderer, mappedInput, /*rootMode=*/true));
 }
 
+void ActivityManager::goToTodo() { replaceActivity(std::make_unique<TodoListActivity>(renderer, mappedInput)); }
+
 void ActivityManager::goToReader(std::string path, const bool allowFastInitialRefresh) {
   if (path.empty()) {
     goToFileBrowser("/");
@@ -384,6 +393,8 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
       initialMenuItem = HomeMenuItem::OPDS_BROWSER;
     } else if (activityName == "CrossPointWebServer") {
       initialMenuItem = HomeMenuItem::FILE_TRANSFER;
+    } else if (activityName == "TodoList") {
+      initialMenuItem = HomeMenuItem::TODO;
     } else if (activityName == "Settings" || activityName == "SettingsList") {
       initialMenuItem = HomeMenuItem::SETTINGS_MENU;
     }

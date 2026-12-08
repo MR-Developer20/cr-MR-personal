@@ -60,6 +60,7 @@
 #include "fontIds.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "sync/SyncEngine.h"
+#include "todo/TodoBleSync.h"
 #include "util/ButtonNavigator.h"
 #include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
@@ -313,8 +314,10 @@ bool deliver(const bleturner::Action action) {
   return false;
 }
 
-bool yieldForRadio() { return true; }        // the reader keeps no parser alive between pages
-bool fileTransferActive() { return false; }  // file transfer is a screen of its own: the radio is off there
+bool yieldForRadio() { return true; }  // the reader keeps no parser alive between pages
+// File transfer is a screen of its own, so the radio is off there. A to-do sync owns the Bluetooth
+// stack while it runs, so the page turner must not start (or tear down) the stack under it.
+bool fileTransferActive() { return todosync::holdsStack(); }
 void restartIntoBook() { silentRestartToReader(); }
 
 // The radio needs a steady clock while it is up or changing state.
@@ -592,7 +595,9 @@ void enterDeepSleep(bool fromTimeout = false) {
 
   // Stop Bluetooth before plugin delivery can start WiFi; a timeout defers delivery.
   deepSleepInProgress = true;
-  const bool bluetoothStopped = bleturner::beforeSleep(2000);
+  const bool turnerStopped = bleturner::beforeSleep(2000);
+  const bool todoSyncStopped = todosync::stop(2000);
+  const bool bluetoothStopped = turnerStopped && todoSyncStopped;
   if (!bluetoothStopped) LOG_ERR("SLP", "Bluetooth did not stop; deferring sleep-event delivery");
   sleepJoinFailed = false;
   deliverSleepPluginEvents(bluetoothStopped);
