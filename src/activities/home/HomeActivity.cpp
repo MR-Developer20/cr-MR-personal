@@ -10,6 +10,7 @@
 #include <LibraryBuilder.h>
 #include <LibraryIndexFile.h>
 #include <Memory.h>
+#include <Txt.h>
 #include <Utf8.h>
 #include <Xtc.h>
 
@@ -27,6 +28,7 @@
 #include "components/UITheme.h"
 #include "components/themes/lyra/LyraCarouselTheme.h"
 #include "fontIds.h"
+#include "util/BookProgress.h"
 
 // ---------------------------------------------------------------------------
 // Static carousel frame cache — survives HomeActivity re-creation so that
@@ -142,8 +144,20 @@ void HomeActivity::fillCoverGridFromLibrary() {
   }
 }
 
+// Books whose cover could not be made this boot; not tried again on every
+// return to Home.
+static std::vector<std::string> gridCoverFailures;
+
+static bool gridCoverFailed(const std::string& path) {
+  return std::find(gridCoverFailures.begin(), gridCoverFailures.end(), path) != gridCoverFailures.end();
+}
+
 void HomeActivity::resolveGridCoverPaths() {
   for (auto& book : recentBooks) {
+    if (gridCoverFailed(book.path)) {
+      book.coverBmpPath.clear();
+      continue;
+    }
     if (!book.coverBmpPath.empty()) continue;
     // Constructors only derive cache paths; no metadata parsing or image generation.
     // Keep these large objects off the task stack and release each before the next book.
@@ -166,8 +180,20 @@ void HomeActivity::resolveGridCoverPaths() {
 }
 
 void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoading, Rect& popupRect) {
+  if (gridCoverFailed(book.path)) {
+    book.coverBmpPath.clear();
+    return;
+  }
   if (!book.coverBmpPath.empty() && Storage.exists(UITheme::getCoverThumbPath(book.coverBmpPath, height).c_str()))
     return;
+
+  const auto showLoadingOnce = [&] {
+    if (showingLoading) return;
+    showingLoading = true;
+    popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+    GUI.fillPopupProgress(renderer, popupRect, 0);
+  };
+
   // Only one parser lives at a time; EPUB/XTC objects exceed the stack budget.
   if (FsHelpers::hasReflowableBookExtension(book.path)) {
     auto epub = makeUniqueNoThrow<Epub>(book.path, "/.crosspoint");
@@ -176,13 +202,22 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
       return;
     }
     book.coverBmpPath = epub->getThumbBmpPath();
-    if (Storage.exists(epub->getThumbBmpPath(height).c_str())) return;
-    if (!showingLoading) {
-      showingLoading = true;
-      popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
-      GUI.fillPopupProgress(renderer, popupRect, 0);
+    const auto thumbPath = epub->getThumbBmpPath(height);
+    if (Storage.exists(thumbPath.c_str())) return;
+
+    const bool isTextBook = Txt::isTxtOrMd(book.path);
+    const auto companionCover = isTextBook ? Txt::findCompanionCoverImage(book.path) : std::string();
+    if (isTextBook && companionCover.empty()) {
+      gridCoverFailures.push_back(book.path);
+      book.coverBmpPath.clear();
+      return;
     }
-    if (epub->generateThumbBmpFromSource(height)) {
+
+    showLoadingOnce();
+    if (isTextBook) {
+      epub->setupCacheDir();
+      if (Txt::convertCoverImageToBmp(companionCover, thumbPath, height)) return;
+    } else if (epub->generateThumbBmpFromSource(height)) {
       return;
     }
   } else if (FsHelpers::hasXtcExtension(book.path)) {
@@ -193,20 +228,18 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
     }
     book.coverBmpPath = xtc->getThumbBmpPath();
     if (Storage.exists(xtc->getThumbBmpPath(height).c_str())) return;
-    if (!showingLoading) {
-      showingLoading = true;
-      popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
-      GUI.fillPopupProgress(renderer, popupRect, 0);
-    }
-    if (xtc->load() && xtc->generateThumbBmp(height)) {
-      return;
+    if (xtc->load()) {
+      showLoadingOnce();
+      if (xtc->generateThumbBmp(height)) return;
     }
   }
+  gridCoverFailures.push_back(book.path);
   book.coverBmpPath.clear();
 }
 
-void HomeActivity::loadRecentCovers(int coverHeight) {
+bool HomeActivity::loadRecentCovers(int coverHeight) {
   recentsLoading = true;
+  bool gridChanged = false;
   bool showingLoading = false;
   // Tracks which book indices had a carousel thumbnail generated this pass. Only the carousel
   // branch writes it, and recentBooks holds at most the active theme's homeRecentBooksCount.
@@ -223,7 +256,9 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
     // would rescale the dithered thumb at draw time and alias badly.
     const int thumbHeight = coverGridUi ? coverGridUi->thumbHeightFor() : coverHeight;
     if (coverGridUi) {
+      const bool hadPath = !book.coverBmpPath.empty();
       loadGridCover(book, thumbHeight, showingLoading, popupRect);
+      gridChanged = gridChanged || showingLoading || hadPath != !book.coverBmpPath.empty();
       ++progress;
       if (showingLoading) GUI.fillPopupProgress(renderer, popupRect, progress * 100 / recentBooks.size());
       continue;
@@ -354,6 +389,8 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
       requestUpdate();
     }
   }
+
+  return gridChanged;
 }
 
 void HomeActivity::onEnter() {
@@ -383,6 +420,9 @@ void HomeActivity::onEnter() {
                        : slot == HomeMenuItem::OPDS_BROWSER ? CoverGridHomeUi::SlotTab::OPDS
                                                             : CoverGridHomeUi::SlotTab::NONE,
                        hasContinueReading);
+  } else if (hasContinueReading &&
+             (SETTINGS.uiTheme == CrossPointSettings::LYRA || SETTINGS.uiTheme == CrossPointSettings::COVER_GRID)) {
+    continueReadingProgress = loadBookProgress(recentBooks.front().path);
   }
 
   const auto base = static_cast<int>(recentBooks.size());
@@ -522,8 +562,9 @@ void HomeActivity::renderCarouselFrame(int bookIdx, int slotIdx) {
   LyraCarouselTheme::setPreRenderIndex(bookIdx);
   renderer.clearScreen();
   // The header (clock, battery) is drawn live in render(); baking it would freeze both.
-  GUI.drawRecentBookCover(renderer, Rect{0, metrics.homeTopPadding, pageWidth, metrics.homeCoverTileHeight},
-                          recentBooks, bookCount, dummy1, dummy2, dummy3, []() { return true; });
+  GUI.drawRecentBookCover(
+      renderer, Rect{0, metrics.homeTopPadding, pageWidth, metrics.homeCoverTileHeight}, recentBooks, bookCount, dummy1,
+      dummy2, dummy3, []() { return true; }, -1);
 
   memcpy(gCachedFrames[slotIdx], frameBuffer, renderer.getBufferSize());
   gCachedFrameBookIdx[slotIdx] = bookIdx;
@@ -876,12 +917,13 @@ void HomeActivity::render(RenderLock&&) {
     // any missing thumbs must be generated. Resolve the covers before the
     // panel is touched and redraw into the framebuffer, so Home paints once
     // instead of three e-ink refreshes (placeholder, placeholder, covers).
-    if (coverGridUi->takeThumbHeightChanged()) {
+    const bool heightChanged = coverGridUi->takeThumbHeightChanged();
+    if (heightChanged) {
       coverGridUi->refreshCoverPaths();
       recentsLoaded = false;
     }
-    if (!recentsLoaded && !recentsLoading) {
-      loadRecentCovers(CoverGridHomeUi::THUMB_HEIGHT);
+    // Redraw only when the covers changed: the draw above already used them.
+    if (!recentsLoaded && !recentsLoading && (loadRecentCovers(CoverGridHomeUi::THUMB_HEIGHT) || heightChanged)) {
       coverGridUi->refreshCoverPaths();
       drawGrid();
       if (coverGridUi->takeThumbHeightChanged()) {
@@ -921,7 +963,7 @@ void HomeActivity::render(RenderLock&&) {
 
   GUI.drawRecentBookCover(renderer, Rect{content.x, metrics.homeTopPadding, content.width, metrics.homeCoverTileHeight},
                           recentBooks, selectorIndex, coverRendered, coverBufferStored, bufferRestored,
-                          std::bind(&HomeActivity::storeCoverBuffer, this));
+                          std::bind(&HomeActivity::storeCoverBuffer, this), continueReadingProgress);
 
   // Build menu items dynamically
   std::vector<const char*> menuItems;
