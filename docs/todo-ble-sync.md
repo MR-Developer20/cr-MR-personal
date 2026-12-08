@@ -19,7 +19,7 @@ roles are the reverse of a typical accessory:
   and disconnects. The radio is off again when the sync ends.
 
 Sync is refused while the Bluetooth page turner's radio is on or stopping, and when free memory is
-low. Leaving the screen cancels a sync, and the next screen waits until the radio is off.
+low. Leaving the screen cancels a sync, and the next screen waits until the sync has ended.
 
 ## GATT service
 

@@ -90,7 +90,8 @@ const char* TodoListActivity::syncStatusText() const {
 }
 
 void TodoListActivity::startSync() {
-  if (todosync::active()) return;
+  // A sync that just ended still has its result waiting for loop().
+  if (watchingSync || todosync::active()) return;
   watchingSync = todosync::start(TODO_STORE.getItems());
   shownState = watchingSync ? todosync::State::Searching : todosync::State::Failed;
   rebuildRows();

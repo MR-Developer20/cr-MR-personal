@@ -43,8 +43,8 @@ std::atomic<bool> gTaskRunning{false};
 std::atomic<bool> gFound{false};
 std::atomic<bool> gDisconnected{true};
 std::atomic<bool> gResultReady{false};
-// Set when teardown could not close the link, so it left the stack up rather than free it under a
-// live connection. The next start reports Bluetooth busy.
+// Set when teardown could not close the link, so it left the stack (and gClient) up rather than
+// free it under a live connection. stop() and start() free it once the link has closed.
 std::atomic<bool> gStackLeftUp{false};
 
 // Written before the task starts, read only by the task.
@@ -135,7 +135,7 @@ bool exchange() {
   gDisconnected.store(false);
   if (!gClient->connect(addr)) {
     // connect() returns only once the attempt is over, whether or not a callback said so.
-    gDisconnected.store(true);
+    gDisconnected.store(!gClient->isConnected());
     fail(Failure::Connect);
     return false;
   }
@@ -197,10 +197,12 @@ void teardown() {
       vTaskDelay(pdMS_TO_TICKS(20));
     }
     released = gDisconnected.load();
-    xSemaphoreTake(gClientMutex, portMAX_DELAY);
-    if (released) NimBLEDevice::deleteClient(gClient);
-    gClient = nullptr;
-    xSemaphoreGive(gClientMutex);
+    if (released) {
+      xSemaphoreTake(gClientMutex, portMAX_DELAY);
+      NimBLEDevice::deleteClient(gClient);
+      gClient = nullptr;
+      xSemaphoreGive(gClientMutex);
+    }
   }
   if (released) {
     NimBLEDevice::deinit(true);
@@ -212,21 +214,45 @@ void teardown() {
 }
 
 void syncTask(void*) {
+  bool ok = false;
   if (NimBLEDevice::init("CrossPoint")) {
-    if (findPhone() && exchange()) {
+    ok = findPhone() && exchange();
+    // The parser is the task's alone until gResultReady is set, and untouched after. A failed
+    // snapshot gives its memory back now, not at the next sync.
+    if (ok) {
       gResultReady.store(true);
+    } else {
+      gParser = todo::SnapshotParser{};
     }
     teardown();
   } else {
     fail(Failure::RadioStart);
   }
   std::vector<std::string>().swap(gChangeMessages);
-  // A failed snapshot gives its memory back now, not at the next sync.
-  if (!gResultReady.load()) gParser = todo::SnapshotParser{};
-  gState.store(gResultReady.load() ? State::Done : State::Failed);
-  LOG_INF("TODO", "Sync %s (failure %d)", gResultReady.load() ? "done" : "failed", static_cast<int>(gFailure.load()));
+  gState.store(ok ? State::Done : State::Failed);
+  LOG_INF("TODO", "Sync %s (failure %d)", ok ? "done" : "failed", static_cast<int>(gFailure.load()));
   gTaskRunning.store(false);
   vTaskDelete(nullptr);
+}
+
+// Frees a stack teardown left up, once its link has closed. False: it is still up.
+bool reclaimLeftStack() {
+  if (!gStackLeftUp.load()) return true;
+  if (!gDisconnected.load()) {
+    if (gClientMutex && xSemaphoreTake(gClientMutex, 0) == pdTRUE) {
+      if (gClient && gClient->isConnected()) gClient->disconnect();
+      xSemaphoreGive(gClientMutex);
+    }
+    return false;
+  }
+  xSemaphoreTake(gClientMutex, portMAX_DELAY);
+  if (gClient) NimBLEDevice::deleteClient(gClient);
+  gClient = nullptr;
+  xSemaphoreGive(gClientMutex);
+  NimBLEDevice::deinit(true);
+  gStackLeftUp.store(false);
+  LOG_INF("TODO", "Freed the Bluetooth stack left up by a sync");
+  return true;
 }
 
 }  // namespace
@@ -241,7 +267,7 @@ bool start(const std::vector<todo::Item>& items) {
   gState.store(State::Failed);
 
   const bleturner::Status turner = bleturner::status();
-  if (turner.running || turner.stopping || turner.starting || gStackLeftUp.load() || NimBLEDevice::isInitialized()) {
+  if (turner.running || turner.stopping || turner.starting || !reclaimLeftStack() || NimBLEDevice::isInitialized()) {
     gFailure.store(Failure::RadioBusy);
     return false;
   }
@@ -289,7 +315,14 @@ bool takeResult(std::vector<todo::Item>& out, bool& truncated) {
 }
 
 bool stop(const uint32_t timeoutMs) {
-  if (!gTaskRunning.load()) return true;
+  const uint32_t startMs = millis();
+  if (!gTaskRunning.load()) {
+    while (!reclaimLeftStack()) {
+      if (millis() - startMs >= timeoutMs) return false;
+      delay(20);
+    }
+    return true;
+  }
   gCancel.store(true);
   if (gClientMutex && xSemaphoreTake(gClientMutex, pdMS_TO_TICKS(timeoutMs)) == pdTRUE) {
     if (gClient) {
@@ -301,12 +334,12 @@ bool stop(const uint32_t timeoutMs) {
     }
     xSemaphoreGive(gClientMutex);
   }
-  const uint32_t startMs = millis();
   while (gTaskRunning.load() && millis() - startMs < timeoutMs) delay(10);
-  return !gTaskRunning.load();
+  return !gTaskRunning.load() && reclaimLeftStack();
 }
 
 bool active() { return gTaskRunning.load(); }
+bool holdsStack() { return gTaskRunning.load() || gStackLeftUp.load(); }
 
 }  // namespace todosync
 
@@ -319,6 +352,7 @@ Failure failure() { return Failure::Unsupported; }
 bool takeResult(std::vector<todo::Item>&, bool&) { return false; }
 bool stop(uint32_t) { return true; }
 bool active() { return false; }
+bool holdsStack() { return false; }
 }  // namespace todosync
 
 #endif

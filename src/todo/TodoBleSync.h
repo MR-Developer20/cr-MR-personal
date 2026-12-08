@@ -34,9 +34,13 @@ bool start(const std::vector<todo::Item>& items);
 State state();
 Failure failure();
 bool takeResult(std::vector<todo::Item>& out, bool& truncated);
-// Cancels a sync and waits up to timeoutMs for the radio to stop. False: still stopping.
+// Cancels a sync and waits up to timeoutMs for the radio to stop, including a stack an earlier
+// sync left up because its link would not close. False: still stopping.
 bool stop(uint32_t timeoutMs);
 // A sync's task still runs (the radio may be up).
 bool active();
+// The Bluetooth stack is the sync's: its task runs, or it left the stack up for a link that
+// would not close. Nothing else may start or tear down the stack meanwhile.
+bool holdsStack();
 
 }  // namespace todosync
