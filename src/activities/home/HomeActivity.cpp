@@ -63,7 +63,7 @@ void invalidateCarouselCache() {
 }  // namespace
 
 int HomeActivity::getMenuItemCount() const {
-  int count = 4;  // File Browser, Library, File transfer, Settings
+  int count = 5;  // File Browser, Library, File transfer, To-do, Settings
   if (!recentBooks.empty()) {
     count += recentBooks.size();
   }
@@ -74,8 +74,8 @@ int HomeActivity::getMenuItemCount() const {
 }
 
 void HomeActivity::appendHomeMenu(std::vector<const char*>& items, std::vector<UIIcon>& icons) const {
-  items = {tr(STR_BROWSE_FILES), tr(STR_LIBRARY), tr(STR_FILE_TRANSFER), tr(STR_SETTINGS_TITLE)};
-  icons = {Folder, Library, Transfer, Settings};
+  items = {tr(STR_BROWSE_FILES), tr(STR_LIBRARY), tr(STR_FILE_TRANSFER), tr(STR_TODO_LIST), tr(STR_SETTINGS_TITLE)};
+  icons = {Folder, Library, Transfer, Bookmark, Settings};
   if (slotItem() != HomeMenuItem::NONE) {
     items.insert(items.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
     icons.insert(icons.begin() + 2, hasPlugins ? Plugins : Book);
@@ -594,6 +594,9 @@ void HomeActivity::loop() {
       case HomeMenuItem::FILE_TRANSFER:
         onFileTransferOpen();
         break;
+      case HomeMenuItem::TODO:
+        onTodoOpen();
+        break;
       case HomeMenuItem::SETTINGS_MENU:
         onSettingsOpen();
         break;
@@ -822,8 +825,8 @@ void HomeActivity::render(RenderLock&&) {
 
       std::vector<const char*> menuItems;
       std::vector<UIIcon> menuIcons;
-      menuItems.reserve(5);
-      menuIcons.reserve(5);
+      menuItems.reserve(6);
+      menuIcons.reserve(6);
       appendHomeMenu(menuItems, menuIcons);
 
       GUI.drawButtonMenu(
@@ -923,8 +926,8 @@ void HomeActivity::render(RenderLock&&) {
   // Build menu items dynamically
   std::vector<const char*> menuItems;
   std::vector<UIIcon> menuIcons;
-  menuItems.reserve(6);
-  menuIcons.reserve(6);
+  menuItems.reserve(7);
+  menuIcons.reserve(7);
   appendHomeMenu(menuItems, menuIcons);
 
   if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
@@ -978,3 +981,5 @@ void HomeActivity::onFileTransferOpen() { activityManager.goToFileTransfer(); }
 void HomeActivity::onOpdsBrowserOpen() { activityManager.goToBrowser(); }
 
 void HomeActivity::onPluginsOpen() { activityManager.goToPlugins(); }
+
+void HomeActivity::onTodoOpen() { activityManager.goToTodo(); }
