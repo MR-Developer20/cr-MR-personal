@@ -562,8 +562,9 @@ void HomeActivity::renderCarouselFrame(int bookIdx, int slotIdx) {
   LyraCarouselTheme::setPreRenderIndex(bookIdx);
   renderer.clearScreen();
   // The header (clock, battery) is drawn live in render(); baking it would freeze both.
-  GUI.drawRecentBookCover(renderer, Rect{0, metrics.homeTopPadding, pageWidth, metrics.homeCoverTileHeight},
-                          recentBooks, bookCount, dummy1, dummy2, dummy3, []() { return true; }, -1);
+  GUI.drawRecentBookCover(
+      renderer, Rect{0, metrics.homeTopPadding, pageWidth, metrics.homeCoverTileHeight}, recentBooks, bookCount, dummy1,
+      dummy2, dummy3, []() { return true; }, -1);
 
   memcpy(gCachedFrames[slotIdx], frameBuffer, renderer.getBufferSize());
   gCachedFrameBookIdx[slotIdx] = bookIdx;
