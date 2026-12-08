@@ -290,6 +290,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Set once an NTP sync succeeds. Used to skip re-syncing on every WiFi connect.
   // Resetting to 0 (e.g. via the web UI) forces a re-sync on next WiFi connect.
   uint8_t clockHasBeenSynced = 0;
+  // Create Hotspot answers every DNS name and redirects OS connectivity checks,
+  // so a joining phone or laptop opens the home page by itself.
+  uint8_t hotspotCaptivePortal = 1;
   // Text rendering settings
   uint8_t extraParagraphSpacing = 1;
   uint8_t paragraphIndentSpaces = 2;

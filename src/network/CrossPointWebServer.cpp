@@ -429,7 +429,7 @@ void CrossPointWebServer::begin(GfxRenderer& renderer) {
   // the handlers because WebDAV claims every GET. Checks are GET or HEAD; other
   // methods are never redirected, as their body is already handled by then.
   // Host comes from the collected headers: hostHeader() keeps the last value.
-  if (apMode) {
+  if (apMode && SETTINGS.hotspotCaptivePortal) {
     server->addMiddleware([](WebServer& s, Middleware::Callback next) {
       const bool check = s.method() == HTTP_GET || s.method() == HTTP_HEAD;
       if (!check || !UrlUtils::isForeignHost(s.header("Host").c_str())) return next();

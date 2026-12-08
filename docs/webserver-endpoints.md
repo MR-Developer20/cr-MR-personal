@@ -558,11 +558,15 @@ The final field is the WebSocket upload port.
 - The device shows a Wi-Fi QR code and URL QR code.
 - The fallback IP is typically `192.168.4.1`.
 - `/api/status` returns `"mode": "AP"` and `"rssi": 0`.
-- The hotspot's DNS answers every name with the device's IP. A `GET` or `HEAD`
+- With **Hotspot Captive Portal** on (the default), the hotspot's DNS answers
+  every name with the device's IP. A `GET` or `HEAD`
   request whose `Host` is any other domain name (not an IP address, a `.local`
   name or a single-label name such as `crosspoint`) gets
   `302 Location: http://<AP IP>/`, so phones and computers can open the home
   page as a captive portal. Other methods are not redirected.
+- With it off, the hotspot runs no DNS server and nothing is redirected; clients
+  reach the device by IP (typically `192.168.4.1`), or by `crosspoint.local`
+  where the client supports mDNS. The setting is read when the hotspot starts.
 
 ### Calibre Wireless
 
