@@ -1,8 +1,10 @@
 #pragma once
+#include <array>
 #include <functional>
 #include <vector>
 
 #include "./FileBrowserActivity.h"
+#include "HomeMenuLayout.h"
 #include "RecentBooksStore.h"
 #include "activities/Activity.h"
 #include "components/CoverGridHomeUi.h"
@@ -25,7 +27,7 @@ class HomeActivity final : public Activity {
   bool firstRenderDone = false;
   bool hasOpdsServers = false;
   bool hasPlugins = false;
-  // The home "library" slot (index 2) shows Plugins while the plugin system is
+  // The home "library" slot (home_menu::ENTRY_SLOT) shows Plugins while the plugin system is
   // enabled, otherwise OPDS when a server is configured. NONE hides the slot.
   // NetworkModeSelectionActivity lists OPDS in exactly the other cases.
   HomeMenuItem slotItem() const {
@@ -56,38 +58,13 @@ class HomeActivity final : public Activity {
   const HomeMenuItem initialMenuItem;
   const bool cleanInitialRefresh;
 
-  // Convert HomeMenuItem to menu index (used in onEnter)
-  static int menuItemToIndex(HomeMenuItem item, HomeMenuItem slot) {
-    int i = 0;
-    if (item == HomeMenuItem::FILE_BROWSER) return i;
-    ++i;
-    if (item == HomeMenuItem::LIBRARY) return i;
-    ++i;
-    if (slot != HomeMenuItem::NONE && item == slot) return i;
-    if (item == HomeMenuItem::PLUGINS) return 0;
-    if (slot != HomeMenuItem::NONE) ++i;
-    // File Transfer also opens the OPDS browser, so it returns there without its slot.
-    if (item == HomeMenuItem::FILE_TRANSFER || item == HomeMenuItem::OPDS_BROWSER) return i;
-    ++i;
-    if (item == HomeMenuItem::TODO) return i;
-    ++i;
-    if (item == HomeMenuItem::TODAY) return i;
-    ++i;
-    if (item == HomeMenuItem::SETTINGS_MENU) return i;
-    return 0;
-  }
-
-  // Convert menu index to HomeMenuItem (used in loop)
-  static HomeMenuItem indexToMenuItem(int idx, HomeMenuItem slot) {
-    int i = 0;
-    if (idx == i++) return HomeMenuItem::FILE_BROWSER;
-    if (idx == i++) return HomeMenuItem::LIBRARY;
-    if (slot != HomeMenuItem::NONE && idx == i++) return slot;
-    if (idx == i++) return HomeMenuItem::FILE_TRANSFER;
-    if (idx == i++) return HomeMenuItem::TODO;
-    if (idx == i++) return HomeMenuItem::TODAY;
-    if (idx == i) return HomeMenuItem::SETTINGS_MENU;
-    return HomeMenuItem::NONE;
+  // Visible menu entries in display order, from the Home Screen settings.
+  std::array<HomeMenuItem, home_menu::COUNT> menuEntries{};
+  int menuEntryCount = 0;
+  void buildMenuEntries();
+  int menuItemToIndex(HomeMenuItem item) const;
+  HomeMenuItem indexToMenuItem(int idx) const {
+    return idx >= 0 && idx < menuEntryCount ? menuEntries[idx] : HomeMenuItem::NONE;
   }
   void onRecentBookSelected(const std::string& path);
   void onFileBrowserOpen();
@@ -103,7 +80,7 @@ class HomeActivity final : public Activity {
   bool storeCoverBuffer();    // Store frame buffer for cover image
   bool restoreCoverBuffer();  // Restore frame buffer from stored cover
   void freeCoverBuffer();     // Free the stored cover buffer
-  // Standard icon-menu labels/icons (Browse, Library, optional Plugins/OPDS slot, Transfer, To-do, Today, Settings).
+  // Icon-menu labels/icons for menuEntries.
   void appendHomeMenu(std::vector<const char*>& items, std::vector<UIIcon>& icons) const;
   void preRenderCarouselFrames();
   void freeCarouselFrames();

@@ -29,14 +29,35 @@ constexpr int COVER_ROW_EXTRA_HEIGHT = 8;
 // The slot height from the last Home visit, so the first draw of the next one
 // already has the cover paths instead of drawing twice.
 int rememberedThumbHeight = 0;
+
+const uint8_t* tabBitmap(const UIIcon icon) {
+  switch (icon) {
+    case Folder:
+      return FolderIcon;
+    case Library:
+      return LibraryIcon;
+    case Plugins:
+      return BlocksIcon;
+    case Transfer:
+      return TransferIcon;
+    case Bookmark:
+      return BookmarkIcon;
+    case Settings:
+      return Settings2Icon;
+    default:
+      return BookIcon;
+  }
+}
 }  // namespace
 
 CoverGridHomeUi::CoverGridHomeUi(GfxRenderer& renderer)
     : UiAppHost(renderer), coverCache(renderer), renderer(renderer) {}
 
-void CoverGridHomeUi::begin(const std::vector<RecentBook>& recent, const SlotTab slot, bool continuing) {
+void CoverGridHomeUi::begin(const std::vector<RecentBook>& recent, const UIIcon* icons, const int count,
+                            bool continuing) {
   books = &recent;
-  slotTab = slot;
+  tabCount = std::clamp(count, 0, MAX_TABS);
+  std::copy_n(icons, tabCount, tabIcons.begin());
   hasContinueReading = continuing;
   if (!recent.empty()) coverCache.begin();
   resetUi();
@@ -289,19 +310,14 @@ void CoverGridHomeUi::drawGrid(UiScreen& screen) {
 }
 
 void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
-  static constexpr const uint8_t* ICONS[] = {FolderIcon,   LibraryIcon, BlocksIcon,   TransferIcon,
-                                             BookmarkIcon, BookIcon,    Settings2Icon};
-  int count = 0;
-  for (int i = 0; i < 7; ++i) {
-    if (i == 2 && slotTab == SlotTab::NONE) continue;
-    auto& tab = tabItems[count];
-    tab.value = books->size() + count;
+  for (int i = 0; i < tabCount; ++i) {
+    auto& tab = tabItems[i];
+    tab.value = books->size() + i;
     tab.selected = selected == tab.value;
     tab.label = nullptr;
-    ++count;
   }
   tabs.tabs = tabItems.data();
-  tabs.count = count;
+  tabs.count = tabCount;
   tabs.layout = fui::TabBarLayout::SpaceBetween;
   tabs.action = SELECT;
   tabs.inputMask = fui::InputTouch;
@@ -310,9 +326,8 @@ void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
   tabs.iconPainter = [](fui::DrawTarget&, fui::Rect iconRect, const fui::TabItem& tab, uint8_t, void* user) {
     const auto& self = *static_cast<CoverGridHomeUi*>(user);
     const int index = tab.value - static_cast<int>(self.books->size());
-    const int icon = self.slotTab == SlotTab::NONE && index >= 2 ? index + 1 : index;
-    const uint8_t* bitmap = icon == 2 && self.slotTab == SlotTab::OPDS ? BookIcon : ICONS[icon];
-    self.renderer.drawIcon(bitmap, iconRect.x, iconRect.y, iconRect.width);
+    if (index < 0 || index >= self.tabCount) return false;
+    self.renderer.drawIcon(tabBitmap(self.tabIcons[index]), iconRect.x, iconRect.y, iconRect.width);
     return true;
   };
   // No pill fill; the underline marks the selected tab.

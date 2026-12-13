@@ -64,24 +64,70 @@ void invalidateCarouselCache() {
 }
 }  // namespace
 
-int HomeActivity::getMenuItemCount() const {
-  int count = 6;  // File Browser, Library, File transfer, To-do, Today, Settings
-  if (!recentBooks.empty()) {
-    count += recentBooks.size();
+int HomeActivity::getMenuItemCount() const { return static_cast<int>(recentBooks.size()) + menuEntryCount; }
+
+void HomeActivity::buildMenuEntries() {
+  static constexpr HomeMenuItem ITEMS[home_menu::COUNT] = {
+      HomeMenuItem::FILE_BROWSER, HomeMenuItem::LIBRARY, HomeMenuItem::NONE,          HomeMenuItem::FILE_TRANSFER,
+      HomeMenuItem::TODO,         HomeMenuItem::TODAY,   HomeMenuItem::SETTINGS_MENU,
+  };
+  const uint8_t hidden = home_menu::sanitizeHidden(SETTINGS.homeMenuHidden);
+  menuEntryCount = 0;
+  for (const uint8_t entry : SETTINGS.homeMenuOrder) {
+    if (entry >= home_menu::COUNT || (hidden & (1u << entry))) continue;
+    const HomeMenuItem item = entry == home_menu::ENTRY_SLOT ? slotItem() : ITEMS[entry];
+    if (item != HomeMenuItem::NONE) menuEntries[menuEntryCount++] = item;
   }
-  if (slotItem() != HomeMenuItem::NONE) {
-    count++;
-  }
-  return count;
 }
 
+int HomeActivity::menuItemToIndex(const HomeMenuItem item) const {
+  for (int i = 0; i < menuEntryCount; ++i) {
+    if (menuEntries[i] == item) return i;
+  }
+  // File Transfer also opens the OPDS browser, so it returns there without its slot.
+  if (item == HomeMenuItem::OPDS_BROWSER) return menuItemToIndex(HomeMenuItem::FILE_TRANSFER);
+  return 0;
+}
+
+namespace {
+// Label and icon of one Home menu entry.
+const char* menuEntryLabel(const HomeMenuItem item, UIIcon& icon) {
+  switch (item) {
+    case HomeMenuItem::FILE_BROWSER:
+      icon = Folder;
+      return tr(STR_BROWSE_FILES);
+    case HomeMenuItem::LIBRARY:
+      icon = Library;
+      return tr(STR_LIBRARY);
+    case HomeMenuItem::PLUGINS:
+      icon = Plugins;
+      return tr(STR_PLUGINS);
+    case HomeMenuItem::OPDS_BROWSER:
+      icon = Book;
+      return tr(STR_OPDS_BROWSER);
+    case HomeMenuItem::FILE_TRANSFER:
+      icon = Transfer;
+      return tr(STR_FILE_TRANSFER);
+    case HomeMenuItem::TODO:
+      icon = Bookmark;
+      return tr(STR_TODO_LIST);
+    case HomeMenuItem::TODAY:
+      icon = Book;
+      return tr(STR_TODAY);
+    default:
+      icon = Settings;
+      return tr(STR_SETTINGS_TITLE);
+  }
+}
+}  // namespace
+
 void HomeActivity::appendHomeMenu(std::vector<const char*>& items, std::vector<UIIcon>& icons) const {
-  items = {tr(STR_BROWSE_FILES), tr(STR_LIBRARY), tr(STR_FILE_TRANSFER),
-           tr(STR_TODO_LIST),    tr(STR_TODAY),   tr(STR_SETTINGS_TITLE)};
-  icons = {Folder, Library, Transfer, Bookmark, Book, Settings};
-  if (slotItem() != HomeMenuItem::NONE) {
-    items.insert(items.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
-    icons.insert(icons.begin() + 2, hasPlugins ? Plugins : Book);
+  items.clear();
+  icons.clear();
+  for (int i = 0; i < menuEntryCount; ++i) {
+    UIIcon icon;
+    items.push_back(menuEntryLabel(menuEntries[i], icon));
+    icons.push_back(icon);
   }
 }
 
@@ -401,6 +447,7 @@ void HomeActivity::onEnter() {
   // even when no SD plugins are installed yet so Plugin Hub can be installed
   // from inside the Plugins screen (or users can sideload plugins manually).
   hasPlugins = SETTINGS.pluginsEnabled != 0;
+  buildMenuEntries();
   carouselFramesReady = false;
 
   const auto& metrics = UITheme::getInstance().getMetrics();
@@ -414,19 +461,17 @@ void HomeActivity::onEnter() {
   if (coverGridUi) {
     fillCoverGridFromLibrary();
     resolveGridCoverPaths();
-    const HomeMenuItem slot = slotItem();
-    coverGridUi->begin(recentBooks,
-                       slot == HomeMenuItem::PLUGINS        ? CoverGridHomeUi::SlotTab::PLUGINS
-                       : slot == HomeMenuItem::OPDS_BROWSER ? CoverGridHomeUi::SlotTab::OPDS
-                                                            : CoverGridHomeUi::SlotTab::NONE,
-                       hasContinueReading);
+    static_assert(CoverGridHomeUi::MAX_TABS >= home_menu::COUNT);
+    std::array<UIIcon, home_menu::COUNT> tabIcons{};
+    for (int i = 0; i < menuEntryCount; ++i) menuEntryLabel(menuEntries[i], tabIcons[i]);
+    coverGridUi->begin(recentBooks, tabIcons.data(), menuEntryCount, hasContinueReading);
   } else if (hasContinueReading &&
              (SETTINGS.uiTheme == CrossPointSettings::LYRA || SETTINGS.uiTheme == CrossPointSettings::COVER_GRID)) {
     continueReadingProgress = loadBookProgress(recentBooks.front().path);
   }
 
   const auto base = static_cast<int>(recentBooks.size());
-  selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem, slotItem());
+  selectorIndex = initialMenuItem == HomeMenuItem::NONE ? 0 : base + menuItemToIndex(initialMenuItem);
 
   // Pre-render carousel frames before the first display update so the fast
   // path is active from render #1. Cache hit = instant. Cache miss = SD reads
@@ -619,7 +664,7 @@ void HomeActivity::loop() {
       return;
     }
     const int menuIndex = selectorIndex - static_cast<int>(recentBooks.size());
-    switch (indexToMenuItem(menuIndex, slotItem())) {
+    switch (indexToMenuItem(menuIndex)) {
       case HomeMenuItem::FILE_BROWSER:
         onFileBrowserOpen();
         break;

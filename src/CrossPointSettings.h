@@ -10,6 +10,7 @@
 
 #include <cstdint>
 
+#include "HomeMenuLayout.h"
 #include "util/HomeButtonInput.h"
 #include "util/PowerButtonInput.h"
 
@@ -447,6 +448,11 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // books someone reads is not necessarily the language of their UI.
   // See keyboard_layouts:: for the bit assignment and the defaulting rules.
   uint16_t keyboardLayouts = 0;
+  // Home menu entries in display order and the hidden ones (bit per
+  // home_menu::Entry). Edited on the Home Screen settings page.
+  static_assert(home_menu::COUNT == 7, "update the default order");
+  uint8_t homeMenuOrder[home_menu::COUNT] = {0, 1, 2, 3, 4, 5, 6};
+  uint8_t homeMenuHidden = 0;
   // Bluetooth page turner, saved under the keys lib/BlePageTurner reads and writes (BlePageTurnerJson.h).
   bleturner::Config ble;
   // Quick Resume: keep current content visible with moon icon instead of showing a static sleep screen.

@@ -400,7 +400,7 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
       initialMenuItem = HomeMenuItem::TODO;
     } else if (activityName == "Today") {
       initialMenuItem = HomeMenuItem::TODAY;
-    } else if (activityName == "Settings" || activityName == "SettingsList") {
+    } else if (activityName == "Settings" || activityName == "SettingsList" || activityName == "HomeScreenSettings") {
       initialMenuItem = HomeMenuItem::SETTINGS_MENU;
     }
   }
