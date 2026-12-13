@@ -1,7 +1,8 @@
 # File Formats
 
 These formats describe the SD-card cache files under
-`/.crosspoint/epub_<hash>_<size>_<mtime>/`.
+`/.crosspoint/epub_<hash>_<size>_<mtime>/` (`.txt` and `.md` files use the same
+layout — see "TXT and Markdown content" below).
 All POD fields are written in the ESP32 little-endian representation used by
 `Serialization.h`; strings are length-prefixed UTF-8.
 
@@ -710,6 +711,42 @@ if (parsedSize != fileSize) {
     std::warning(std::format("Unparsed data detected: {} bytes remaining at offset 0x{:X}", fileSize - parsedSize, parsedSize));
 }
 ```
+
+## TXT and Markdown content
+
+`.txt` and `.md` files are opened through the EPUB engine like any other
+reflowable book, so their cache is the ordinary `/.crosspoint/epub_<hash(path)>/`
+directory described above. There is no second cache directory and no generated
+EPUB file. The book exposes one spine item, `content.html`, which is produced on
+demand from the source file:
+
+- `.txt`: the text is HTML-escaped and wrapped in a minimal document
+  (`lib/Txt/TxtToHtml.cpp`). Version tag: `<!-- TXT_CACHE_VERSION: 2 -->`.
+  Version 2 repairs invalid UTF-8 before the text reaches Expat.
+- `.md`: `lib/Markdown/MarkdownToXhtml.cpp` converts a CommonMark subset (ATX
+  headings, emphasis, code, lists, blockquotes, local JPEG/PNG images). Version
+  tag: `<!-- MD_CACHE_VERSION: 3 -->`. Version 2 replaced the plain-text rendering
+  that version 1 used for Markdown. Upstream CrossPoint also uses version 2, for
+  its plain-text Markdown, so version 3 keeps the two cache kinds apart.
+
+The tag sits within the first 80 bytes of the cached `html/0.html`; a missing or
+different tag, or a changed source size, invalidates `html/` and `sections/`
+(`Txt::validateCache`).
+
+Table of contents: a `.txt` book has one entry named after the file. A `.md` book
+has one entry per heading, with `href = content.html` and `anchor = h<N>`
+(`N` counts headings in document order, from 0); the entry level is the heading
+level minus one. A Markdown file with no headings falls back to the single entry.
+
+Images in a `.md` file are referenced by their original relative path,
+percent-encoded. `Epub::readItemContentsToStream` serves any href other than
+`content.html` by reading the file next to the `.md` (`Txt::resolveCompanionResource`).
+Only JPEG and PNG paths inside the `.md`'s own folder are served; absolute paths and
+`..` are rejected, and images larger than 2 MiB are shown as `[Image: alt]`.
+
+Older firmware kept Markdown in `/.crosspoint/md_<hash>/` (a generated `book.epub`
+plus `source.meta`). Those directories are no longer read; they are removed by
+"Clear reading cache" and "Delete cache" (the `md_` prefix is still recognised).
 
 ## CLX1 — library index (`.crosspoint/library.idx`)
 

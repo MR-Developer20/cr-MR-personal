@@ -1,6 +1,7 @@
 #include "SdFirmwareUpdateActivity.h"
 
 #include <Arduino.h>
+#include <BootSwitch.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
 #include <I18n.h>
@@ -118,12 +119,19 @@ void SdFirmwareUpdateActivity::promptConfirmation() {
     RenderLock lock(*this);
     state = State::CONFIRMING;
   }
-  // Show "Update firmware?" with the file path as the body line.
+  // Show "Update firmware?" with the file name and the slot it will replace.
   std::string heading = tr(STR_FIRMWARE_UPDATE_PROMPT);
   // Use the basename only to keep the body short.
   std::string body = firmwarePath;
   const auto pos = body.find_last_of('/');
   if (pos != std::string::npos) body = body.substr(pos + 1);
+  char target[64];
+  firmware_flash::describeUpdateTarget(target, sizeof(target), tr(STR_EMPTY_SLOT));
+  if (target[0] != '\0') {
+    body += " - ";
+    body += tr(STR_INSTALLS_TO);
+    body += target;
+  }
 
   startActivityForResult(std::make_unique<ConfirmationActivity>(renderer, mappedInput, heading, body),
                          [this](const ActivityResult& result) { onConfirmationResult(result); });
@@ -140,6 +148,40 @@ void SdFirmwareUpdateActivity::onConfirmationResult(const ActivityResult& result
     return;
   }
 
+  promptOverwriteWarning();
+}
+
+void SdFirmwareUpdateActivity::promptOverwriteWarning() {
+  // Dual-OS guard: the flasher writes the passive slot, so a bootable image
+  // there (e.g. the other OS) is destroyed by this update. A blank slot means
+  // no extra prompt — the common single-OS path is unchanged.
+  boot_switch::PassiveSlotInfo info = {};
+  if (!boot_switch::peekPassiveSlot(info)) {
+    startUpdate();
+    return;
+  }
+
+  char body[64];
+  boot_switch::describeSlot(info, body, sizeof(body));
+  startActivityForResult(std::make_unique<ConfirmationActivity>(renderer, mappedInput,
+                                                                tr(STR_OVERWRITE_OTHER_OS_PROMPT), std::string(body)),
+                         [this](const ActivityResult& result) { onOverwriteWarningResult(result); });
+}
+
+void SdFirmwareUpdateActivity::onOverwriteWarningResult(const ActivityResult& result) {
+  if (result.isCancelled) {
+    if (recoveryMode) {
+      launchPicker();
+      return;
+    }
+    finish();
+    return;
+  }
+
+  startUpdate();
+}
+
+void SdFirmwareUpdateActivity::startUpdate() {
   {
     RenderLock lock(*this);
     state = State::UPDATING;

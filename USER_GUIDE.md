@@ -37,6 +37,8 @@ Welcome to the **CrossPoint** firmware. This guide outlines the hardware control
       - [Cover settings](#cover-settings)
       - [Custom images](#custom-images)
     - [3.8 Custom Fonts (SD Card)](#38-custom-fonts-sd-card)
+    - [3.9 To-do List](#39-to-do-list)
+    - [3.10 Today](#310-today)
   - [4. Reading Mode](#4-reading-mode)
     - [Page Turning](#page-turning)
     - [Chapter Navigation](#chapter-navigation)
@@ -109,7 +111,7 @@ Upon turning the device on for the first time, you will be placed on the **[Home
 
 ### 3.1 Home Screen
 
-The Home screen is the main entry point to the firmware. From here you can navigate to **[Reading Mode](#4-reading-mode)** with the most recently read book, **[Browse Files](#33-browse-files-screen)**, the **[Library](#34-library-screen)**, **[File Transfer](#35-file-transfer-screen)**, or **[Settings](#36-settings)**.
+The Home screen is the main entry point to the firmware. From here you can navigate to **[Reading Mode](#4-reading-mode)** with the most recently read book, **[Browse Files](#33-browse-files-screen)**, the **[Library](#34-library-screen)**, **[File Transfer](#35-file-transfer-screen)**, **[To-do](#39-to-do-list)**, **[Today](#310-today)**, or **[Settings](#36-settings)**.
 
 When saved reading progress is available, Lyra shows the percentage and a progress bar below the book title and author.
 
@@ -210,7 +212,7 @@ Books cannot be removed from your device through Calibre. Use the web interface 
 
 ### 3.6 Settings
 
-Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **Library**, and **Connectivity**. System contains language, keyboard layouts, hidden-file visibility, file-extension visibility, Clock (where available), firmware updates, and About. Library contains Use Book Metadata, Hide New Files in Recent, Clear Read Books from Recent List, Move Finished Books to Read Folder, and Refresh Library. Time to Sleep is under Display; Clear Reading Cache is under Reader. Connectivity contains Wi-Fi, Bluetooth Page Turner, CrossPoint Sync, OPDS, and the Plugins toggle. The options below describe these settings.
+Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **Library**, and **Connectivity**. System contains language, keyboard layouts, hidden-file visibility, file-extension visibility, Clock (where available), firmware updates, and About. Library contains Use Book Metadata, Hide New Files in Recent, Clear Read Books from Recent List, Move Finished Books to Read Folder, and Refresh Library. Time to Sleep is under Display; Clear Reading Cache is under Reader. Connectivity contains Hotspot Captive Portal, Wi-Fi, Bluetooth Page Turner, CrossPoint Sync, OPDS, and the Plugins toggle. The options below describe these settings.
 
 #### 3.6.1 Display
 
@@ -359,6 +361,8 @@ Side buttons, and Taps and gestures where supported by the device. See the
 
 - **Time to Sleep** (**Settings → Display**): Set the duration of inactivity before the device automatically goes to sleep; options are 1, 3, 5, 10 (default), 15 or 30 minutes.
 
+- **Hotspot Captive Portal** (**Settings → Connectivity**; on the web settings page it is under **System**; default on): When a phone or computer joins the reader's **Create Hotspot** network, most open the reader's home page or show a sign-in notification, as they would for a hotel Wi-Fi sign-in page. Turn it off to stop that; then open the address shown on the reader's screen yourself. A change takes effect the next time you start **Create Hotspot**.
+
 - **Wi-Fi Networks**: Connect to Wi-Fi networks for file transfers and firmware updates.
 
 - **Bluetooth Page Turner** (**Settings → Connectivity**): Enable Bluetooth, then open **Scan for Remotes** to connect a page turner. **Paired Remotes** lists saved remotes; selecting a row marked **Forget** removes it. Once connected, open **Map Buttons**, choose a page, chapter, Confirm, Back, reader menu, or clipping action, and press the remote button within 15 seconds. Release the button within 15 seconds: a hold of at least 0.7 seconds is mapped separately from its tap. If the remote never reports a release, learning waits 15 seconds and saves the press as a tap. Hold Confirm on an action, or long-press its row, to clear it. Back cancels learning or returns to the Bluetooth menu. Mapping is optional: without custom mappings, the default remote controls remain available. Each button gesture maps to one action; assigning it again replaces its previous action. Confirm and Back act like the device buttons while reading and in the reader list menu. Next/Previous Page navigate items while a reader menu is open and turn pages when it is closed. Bluetooth can also be toggled from the reader list menu or the toolbar’s **More** menu.
@@ -373,7 +377,7 @@ Side buttons, and Taps and gestures where supported by the device. See the
 
 - **Refresh Library** (**Settings → Library**): Rescan the SD card for books while preserving the arrival history of books already in the index.
 
-- **Check for updates**: Check for Crosspoint firmware updates over Wi-Fi. Firmware can also be updated without a USB connection by placing a `firmware.bin` file on the SD card. Neither option is available on the BOOX Picco, which is updated over USB.
+- **Check for updates**: Check for Crosspoint firmware updates over Wi-Fi. Firmware can also be updated without a USB connection by placing a `firmware.bin` file on the SD card. Neither option is available on the BOOX Picco, which is updated over USB. Before you confirm, the update screen shows **Installs to:** with the slot that will be written and what it holds now (for example `app1: 1.2.3` or `app1 (empty)`). Updates always go to the inactive slot, so they replace any other OS installed there.
 
 - **Plugins** (**Settings → Connectivity**): Enable or disable SD-card plugins. Clean installs start disabled; upgrades with existing plugins are kept enabled automatically. Disabling plugins leaves all plugin files on the SD card but stops plugin discovery and execution until they are enabled again.
   - Enabling plugins immediately adds **Plugins** to the Home screen, even when no plugins are installed yet. Sideloaded SD-card plugins work without Plugin Hub.
@@ -657,9 +661,55 @@ See [docs/sd-card-fonts.md](./docs/sd-card-fonts.md) for full installation detai
 
 ---
 
+### 3.9 To-do List
+
+**To-do** shows a checklist kept on the SD card. Press **Confirm** on an item to check or uncheck it. Long items wrap onto a second line and end in "…" if they are longer still.
+
+Items are added, renamed, deleted and ordered in a phone app that implements the [to-do sync protocol](./docs/todo-ble-sync.md); none is included with the firmware. Open the app on your phone, then choose **Sync with phone**. The device sends your checkmarks to the app, then replaces its list with the app's list. It keeps the first 50 items and cuts long item text. If it says Bluetooth is busy, wait a moment and try again.
+
+### 3.10 Today
+
+**Today** has two rows: **Daily text** and **Midweek meeting**. Choose one to read today's entry. Use the page buttons to turn pages and **Back** to return.
+
+- Copy the publications to the SD card, in the root or in a folder directly under it. Daily texts are found by names like `es27_E.jwpub` (`es` and a two-digit year). Meeting workbooks are found by names like `mwb_E_202701.jwpub`. You can keep several years or issues; the date in the name is used to skip files that cannot cover today.
+- The date comes from the device clock and the timezone in **Settings**. If the clock has never been set, the row says so: connect to Wi-Fi to set it. The entry starts with its date, so a wrong clock is easy to spot.
+- When no file covers today yet, the next entry is shown, with a note at the top.
+- The first time a file is used, it takes a few seconds: its database (about 2 MB for a year of daily texts) is copied to the cache and kept there for later days.
+
 ## 4. Reading Mode
 
 Once you have opened a book, the button layout changes to facilitate reading.
+
+### Supported Formats
+
+CrossPoint reads **EPUB**, **XTC**, **JWPUB**, **TXT**, and **Markdown**
+(`.md`) files directly from the Browse Files screen.
+
+Markdown files are rendered with real formatting — headings, **bold**,
+_italic_, lists, blockquotes, code blocks, horizontal rules, and local
+images — the same way an EPUB is, including chapter navigation for a
+document's headings. Supported Markdown is a practical subset of
+[CommonMark](https://commonmark.org/), covering everything most Markdown
+documents use:
+
+* ATX headings (`# Heading` through `###### Heading`) — not the underline
+  style (`Heading\n=====`)
+* **Bold**, _italic_, and `code spans` (must open and close on the same
+  source line)
+* Ordered and unordered lists, nested up to 4 levels deep
+* Blockquotes, nested up to 4 levels deep
+* Fenced (` ``` `) and indented code blocks
+* Horizontal rules (`---`)
+* `![alt](image.jpg)` for a local JPEG/PNG next to the `.md` file — remote
+  URLs aren't fetched, and `[text](url)` links show their text only, since
+  there's no browser to follow them
+* Reference-style links, tables, and raw HTML inside the Markdown are not
+  supported and render as plain text
+
+The first time a `.md` file is opened, CrossPoint converts it in the
+background (shown as "Indexing…", the same popup EPUBs use on first open);
+reopening it afterward is instant. Editing the file and reinserting the SD
+card triggers a fresh conversion automatically.
 
 ### Page Turning
 

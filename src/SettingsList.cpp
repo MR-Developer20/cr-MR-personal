@@ -222,6 +222,8 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                            "removeReadBooksFromRecents", StrId::STR_CAT_SYSTEM));
   emit(SettingInfo::Toggle(StrId::STR_MOVE_FINISHED_TO_READ, &CrossPointSettings::moveFinishedToReadFolder,
                            "moveFinishedToReadFolder", StrId::STR_CAT_SYSTEM));
+  emit(SettingInfo::Toggle(StrId::STR_HOTSPOT_CAPTIVE_PORTAL, &CrossPointSettings::hotspotCaptivePortal,
+                           "hotspotCaptivePortal", StrId::STR_CAT_SYSTEM));
 
   // OPDS download options: category-less, so neither the device Settings
   // screen nor the web settings cards list them; both OPDS server screens do.

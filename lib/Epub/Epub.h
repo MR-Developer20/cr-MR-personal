@@ -30,6 +30,8 @@ class Epub {
   std::string tocNavItem;
   // where is the EPUBfile?
   std::string filepath;
+  // Display title for a generated text book whose file name says nothing (JWPUB content.txt).
+  std::string textTitle;
   // the base path for items in the EPUB file
   std::string contentBasePath;
   // Cache key based on filepath, source size, and modification time.
@@ -50,12 +52,15 @@ class Epub {
   bool parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, bool writeSpineEntries = true,
                        bool metadataOnly = false, ZipFile* sharedZip = nullptr, bool normalizeLookup = false,
                        bool* noCoverPathFound = nullptr);
-  bool generateThumbBmpForCover(int height, const std::string& coverImageHref) const;
+  bool generateThumbBmpForCover(const std::string& thumbPath, int targetWidth, int targetHeight,
+                                const std::string& coverImageHref) const;
   bool openProtection();
   bool parseTocNcxFile(ZipFile* sharedZip) const;
   bool parseTocNavFile(ZipFile* sharedZip) const;
   void discoverCssFilesFromZip(ZipFile* sharedZip = nullptr);
   CssParser::ParseResult parseCssFiles(CssParser::CacheStatus existingCacheStatus) const;
+  bool generateThumbBmpAt(const std::string& thumbPath, int targetWidth, int targetHeight) const;
+  bool generateThumbBmpFromSourceAt(const std::string& thumbPath, int targetWidth, int targetHeight);
 
  public:
   // Computes the cache key only; never creates or moves a cache folder.
@@ -67,6 +72,7 @@ class Epub {
   explicit Epub(std::string filepath, const std::string& cacheDir);
   ~Epub() = default;
   std::string& getBasePath() { return contentBasePath; }
+  void setTextTitle(std::string title) { textTitle = std::move(title); }
   bool load(bool buildIfMissing = true, bool skipLoadingCss = false);
   bool loadMetadata(std::string& title, std::string& author);
   bool loadSyncMetadata(SyncMetadata& metadata);
@@ -83,9 +89,13 @@ class Epub {
   bool generateCoverBmp(bool cropped = false, bool originalThresholds = false) const;
   std::string getThumbBmpPath() const;
   std::string getThumbBmpPath(int height) const;
+  std::string getThumbBmpPath(int width, int height) const;
   bool generateThumbBmp(int height) const;
+  bool generateThumbBmp(int width, int height) const;
   // Locate the cover without building spine, TOC, or reading caches.
   bool generateThumbBmpFromSource(int height);
+  // Exact-size variant (thumb_<w>x<h>.bmp) for the Lyra Carousel home theme.
+  bool generateThumbBmpFromSource(int width, int height);
   uint8_t* readItemContentsToBytes(const std::string& itemHref, size_t* size = nullptr,
                                    bool trailingNullByte = false) const;
   bool readItemContentsToStream(const std::string& itemHref, Print& out, size_t chunkSize,

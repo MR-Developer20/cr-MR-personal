@@ -55,11 +55,13 @@
 #include "activities/Activity.h"
 #include "activities/ActivityManager.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
+#include "activities/settings/SwapBootSlotActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/CrossPointWebServer.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "sync/SyncEngine.h"
+#include "todo/TodoBleSync.h"
 #include "util/ButtonNavigator.h"
 #include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
@@ -325,8 +327,10 @@ bool deliver(const bleturner::Action action) {
   return false;
 }
 
-bool yieldForRadio() { return true; }        // the reader keeps no parser alive between pages
-bool fileTransferActive() { return false; }  // file transfer is a screen of its own: the radio is off there
+bool yieldForRadio() { return true; }  // the reader keeps no parser alive between pages
+// File transfer is a screen of its own, so the radio is off there. A to-do sync owns the Bluetooth
+// stack while it runs, so the page turner must not start (or tear down) the stack under it.
+bool fileTransferActive() { return todosync::holdsStack(); }
 void restartIntoBook() { silentRestartToReader(); }
 
 // The radio needs a steady clock while it is up or changing state.
@@ -604,7 +608,9 @@ void enterDeepSleep(bool fromTimeout = false) {
 
   // Stop Bluetooth before plugin delivery can start WiFi; a timeout defers delivery.
   deepSleepInProgress = true;
-  const bool bluetoothStopped = bleturner::beforeSleep(2000);
+  const bool turnerStopped = bleturner::beforeSleep(2000);
+  const bool todoSyncStopped = todosync::stop(2000);
+  const bool bluetoothStopped = turnerStopped && todoSyncStopped;
   if (!bluetoothStopped) LOG_ERR("SLP", "Bluetooth did not stop; deferring sleep-event delivery");
   sleepJoinFailed = false;
   deliverSleepPluginEvents(bluetoothStopped);
@@ -755,8 +761,18 @@ void setup() {
   const auto recoveryButton = (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? MappedInputManager::Button::Down
                                                                                      : MappedInputManager::Button::Up;
   // The Picco has no second app slot to flash into (partitions_picco.csv).
-  const bool recoveryFirmwareMode = wakeupReason == HalGPIO::WakeupReason::PowerButton && !BoardConfig::isPaperMono() &&
-                                    !BoardConfig::isPicco() && mappedInputManager.isPressed(recoveryButton);
+  const bool bootChordEligible =
+      wakeupReason == HalGPIO::WakeupReason::PowerButton && !BoardConfig::isPaperMono() && !BoardConfig::isPicco();
+  // Dual-OS boards (the ESP32-C3 X3/X4) pair two chords: UP + DOWN + POWER opens the SD recovery
+  // firmware picker and UP + POWER switches to the other OS (biscuit's UP + POWER switches back).
+  // DOWN alone is deliberately left free: POWER+DOWN is the runtime screenshot chord (see loop())
+  // and would otherwise hijack wake-from-sleep. Other boards keep the single-key recovery gesture.
+  const bool dualOsBoard = gpio.deviceIsX3() || gpio.deviceIsX4();
+  const bool upHeld = bootChordEligible && mappedInputManager.isPressed(MappedInputManager::Button::Up);
+  const bool downHeld = bootChordEligible && mappedInputManager.isPressed(MappedInputManager::Button::Down);
+  const bool recoveryFirmwareMode =
+      bootChordEligible && (dualOsBoard ? (upHeld && downHeld) : mappedInputManager.isPressed(recoveryButton));
+  const bool bootSwapMode = dualOsBoard && upHeld && !downHeld;
 
   halTiltSensor.begin();
   halClock.begin();
@@ -784,7 +800,11 @@ void setup() {
 
   if (recoveryFirmwareMode) {
     LOG_INF("MAIN", "Recovery firmware mode (%s + POWER held at boot)",
-            (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? "DOWN" : "UP");
+            dualOsBoard                                              ? "UP + DOWN"
+            : (BoardConfig::isX4Pro() || BoardConfig::isX4Classic()) ? "DOWN"
+                                                                     : "UP");
+  } else if (bootSwapMode) {
+    LOG_INF("MAIN", "Boot swap mode (UP + POWER held at boot)");
   }
 
   // Touch boards default the reader menu to the toolbar overlay instead of the
@@ -937,6 +957,9 @@ void setup() {
     // Skip normal home/reader routing: jump straight into the SD firmware picker.
     activityManager.replaceActivity(
         std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInputManager, /*recoveryMode=*/true));
+  } else if (bootSwapMode) {
+    activityManager.replaceActivity(
+        std::make_unique<SwapBootSlotActivity>(renderer, mappedInputManager, /*bootMode=*/true));
   } else if (rebootedFromPanic) {
     // If we rebooted from a panic, go to crash report screen to show the panic info
     activityManager.goToCrashReport();

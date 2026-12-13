@@ -280,10 +280,13 @@ inline SettingInfo buildDoublePowerButtonSetting() {
 }
 
 inline std::vector<StrId> homeThemeValues() {
-  static constexpr StrId VALUES[] = {StrId::STR_THEME_CLASSIC, StrId::STR_THEME_LYRA, StrId::STR_THEME_LYRA_EXTENDED,
-                                     StrId::STR_THEME_ROUNDEDRAFF, StrId::STR_THEME_COVER_GRID};
-  const size_t count = UITheme::supportsCoverGrid() ? std::size(VALUES) : std::size(VALUES) - 1;
-  return {VALUES, VALUES + count};
+  // Order must match CrossPointSettings::UI_THEME: the stored value is the position in this list.
+  // Cover Grid stays listed on boards without PSRAM (UITheme::setTheme falls back to Lyra there) so
+  // that LYRA_CAROUSEL keeps its own value instead of shifting into the hidden slot.
+  static constexpr StrId VALUES[] = {StrId::STR_THEME_CLASSIC,       StrId::STR_THEME_LYRA,
+                                     StrId::STR_THEME_LYRA_EXTENDED, StrId::STR_THEME_ROUNDEDRAFF,
+                                     StrId::STR_THEME_COVER_GRID,    StrId::STR_THEME_LYRA_CAROUSEL};
+  return {std::begin(VALUES), std::end(VALUES)};
 }
 
 using SettingVisitor = void (*)(void* context, SettingInfo& info);

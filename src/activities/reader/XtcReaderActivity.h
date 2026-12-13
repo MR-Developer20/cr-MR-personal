@@ -37,7 +37,7 @@ class XtcReaderActivity final : public ReaderActivity {
   explicit XtcReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string bookPath,
                              bool allowFastInitialRefresh)
       : ReaderActivity("XtcReader", renderer, mappedInput, std::move(bookPath), allowFastInitialRefresh) {}
-  ~XtcReaderActivity() override = default;
+  ~XtcReaderActivity() override;
 
   bool pageTurn(bool isForward) override;
   bool skipPages(int amount) override;

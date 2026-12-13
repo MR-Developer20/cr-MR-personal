@@ -1,5 +1,6 @@
 #include "OtaUpdateActivity.h"
 
+#include <BootSwitch.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <WiFi.h>
@@ -7,8 +8,10 @@
 #include "MappedInputManager.h"
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
+#include "activities/util/ConfirmationActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "network/FirmwareFlasher.h"
 #include "network/OtaUpdater.h"
 
 void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
@@ -57,6 +60,7 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
 
   {
     RenderLock lock(*this);
+    firmware_flash::describeUpdateTarget(updateTarget, sizeof(updateTarget), tr(STR_EMPTY_SLOT));
     state = WAITING_CONFIRMATION;
   }
   const char* options[] = {tr(STR_CANCEL), tr(STR_UPDATE)};
@@ -64,6 +68,17 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
   // matching the pre-popup layout (Back = cancel, Confirm = update).
   confirmPopup.show(tr(STR_NEW_UPDATE), options, 2, 1, [this](const int idx) {
     if (idx == 1) {
+      // Dual-OS guard: the updater streams into the passive slot, so a bootable image there
+      // (e.g. the other OS) is destroyed by this update. A blank slot skips the extra prompt.
+      boot_switch::PassiveSlotInfo info = {};
+      if (boot_switch::peekPassiveSlot(info)) {
+        char body[64];
+        boot_switch::describeSlot(info, body, sizeof(body));
+        startActivityForResult(std::make_unique<ConfirmationActivity>(
+                                   renderer, mappedInput, tr(STR_OVERWRITE_OTHER_OS_PROMPT), std::string(body)),
+                               [this](const ActivityResult& result) { onOverwriteWarningResult(result); });
+        return;
+      }
       runUpdateInstall();
     } else {
       finish();
@@ -100,6 +115,12 @@ void OtaUpdateActivity::onExit() {
 }
 
 void OtaUpdateActivity::render(RenderLock&&) {
+  // Restart is imminent; keep the FINISHED screen's power-on hint on the panel
+  // instead of wiping it with a page no branch below draws content for.
+  if (state == SHUTTING_DOWN) {
+    return;
+  }
+
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
@@ -131,6 +152,13 @@ void OtaUpdateActivity::render(RenderLock&&) {
                       (std::string(tr(STR_CURRENT_VERSION)) + CROSSPOINT_VERSION).c_str());
     renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding, infoTop + height + metrics.verticalSpacing,
                       (std::string(tr(STR_NEW_VERSION)) + updater.getLatestVersion()).c_str());
+    if (updateTarget[0] != '\0') {
+      const std::string line =
+          renderer.truncatedText(UI_10_FONT_ID, (std::string(tr(STR_INSTALLS_TO)) + updateTarget).c_str(),
+                                 pageWidth - metrics.contentSidePadding * 2);
+      renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding, infoTop + 2 * (height + metrics.verticalSpacing),
+                        line.c_str());
+    }
 
     if (confirmPopup.processRender(renderer, mappedInput)) return;
   } else if (state == UPDATE_IN_PROGRESS) {
@@ -170,6 +198,15 @@ void OtaUpdateActivity::render(RenderLock&&) {
   }
 
   renderer.displayBuffer();
+}
+
+void OtaUpdateActivity::onOverwriteWarningResult(const ActivityResult& result) {
+  if (result.isCancelled) {
+    // The update popup is already dismissed at this point, so leave the OTA screen.
+    finish();
+    return;
+  }
+  runUpdateInstall();
 }
 
 void OtaUpdateActivity::runUpdateInstall() {

@@ -3,6 +3,7 @@
 #include <Epub.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
+#include <Jwpub.h>
 #include <Logging.h>
 #include <Xtc.h>
 #include <strings.h>
@@ -31,13 +32,25 @@ bool isBookCacheDirectoryName(const char* name) {
   constexpr char EPUB_PREFIX[] = "epub_";
   constexpr char TXT_PREFIX[] = "txt_";
   constexpr char XTC_PREFIX[] = "xtc_";
+  constexpr char JWPUB_PREFIX[] = "jwpub_";
+  constexpr char MD_PREFIX[] = "md_";
 
   return strncmp(name, EPUB_PREFIX, std::size(EPUB_PREFIX) - 1) == 0 ||
          strncmp(name, TXT_PREFIX, std::size(TXT_PREFIX) - 1) == 0 ||
-         strncmp(name, XTC_PREFIX, std::size(XTC_PREFIX) - 1) == 0;
+         strncmp(name, XTC_PREFIX, std::size(XTC_PREFIX) - 1) == 0 ||
+         strncmp(name, JWPUB_PREFIX, std::size(JWPUB_PREFIX) - 1) == 0 ||
+         strncmp(name, MD_PREFIX, std::size(MD_PREFIX) - 1) == 0;
 }
 
 void clearBookCache(const std::string& path) {
+  if (FsHelpers::hasJwpubExtension(path)) {
+    // Clear the text's EPUB cache first: its key needs content.v2.txt to exist.
+    Jwpub jwpub(path, "/.crosspoint");
+    Epub(jwpub.getContentPath(), "/.crosspoint").clearCache();
+    jwpub.clearCache();
+    LOG_DBG("BookCache", "Done checking metadata cache for: %s", path.c_str());
+    return;
+  }
   const std::string cachePath = getBookCachePath(path);
   if (cachePath.empty()) return;
   if (Storage.exists(cachePath.c_str()) && !Storage.removeDir(cachePath.c_str())) {

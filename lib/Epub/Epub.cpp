@@ -16,6 +16,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <string_view>
@@ -557,7 +558,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
           LOG_ERR("EBP", "OOM: TXT/MD metadata cache");
           return false;
         }
-        return Txt::buildTxtCache(filepath, cachePath, bookMetadataCache);
+        return Txt::buildTxtCache(filepath, cachePath, bookMetadataCache, textTitle);
       }
       LOG_DBG("EBP", "Loaded TXT/MD from cache: %s", filepath.c_str());
       return true;
@@ -618,7 +619,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   }
 
   if (Txt::isTxtOrMd(filepath)) {
-    return Txt::buildTxtCache(filepath, cachePath, bookMetadataCache);
+    return Txt::buildTxtCache(filepath, cachePath, bookMetadataCache, textTitle);
   }
 
   // Cache doesn't exist or is invalid, build it
@@ -732,7 +733,7 @@ bool Epub::loadMetadata(std::string& title, std::string& author) {
   author.clear();
 
   if (Txt::isTxtOrMd(filepath)) {
-    title = utf8ComposeNfc(FsHelpers::getFileNameWithoutExtension(filepath));
+    title = utf8ComposeNfc(textTitle.empty() ? FsHelpers::getFileNameWithoutExtension(filepath) : textTitle);
     return true;
   }
 
@@ -1019,10 +1020,23 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds) const {
 
 std::string Epub::getThumbBmpPath() const { return cachePath + "/thumb_[HEIGHT].bmp"; }
 std::string Epub::getThumbBmpPath(int height) const { return cachePath + "/thumb_" + std::to_string(height) + ".bmp"; }
+std::string Epub::getThumbBmpPath(int width, int height) const {
+  return cachePath + "/thumb_" + std::to_string(width) + "x" + std::to_string(height) + ".bmp";
+}
 
+// Legacy height-keyed thumbnail (thumb_<h>.bmp) used by the Continue Reading card
 bool Epub::generateThumbBmp(int height) const {
+  return generateThumbBmpAt(getThumbBmpPath(height), static_cast<int>(height * 0.6), height);
+}
+
+// Exact-size thumbnail (thumb_<w>x<h>.bmp) used by the Lyra Carousel home theme
+bool Epub::generateThumbBmp(int width, int height) const {
+  return generateThumbBmpAt(getThumbBmpPath(width, height), width, height);
+}
+
+bool Epub::generateThumbBmpAt(const std::string& thumbPath, int targetWidth, int targetHeight) const {
   // Already generated, return true
-  if (Storage.exists(getThumbBmpPath(height).c_str())) {
+  if (Storage.exists(thumbPath.c_str())) {
     return true;
   }
 
@@ -1031,16 +1045,24 @@ bool Epub::generateThumbBmp(int height) const {
     return false;
   }
 
-  return generateThumbBmpForCover(height, bookMetadataCache->coreMetadata.coverItemHref);
+  return generateThumbBmpForCover(thumbPath, targetWidth, targetHeight, bookMetadataCache->coreMetadata.coverItemHref);
 }
 
 bool Epub::generateThumbBmpFromSource(int height) {
-  if (Storage.exists(getThumbBmpPath(height).c_str())) return true;
+  return generateThumbBmpFromSourceAt(getThumbBmpPath(height), static_cast<int>(height * 0.6), height);
+}
+
+bool Epub::generateThumbBmpFromSource(int width, int height) {
+  return generateThumbBmpFromSourceAt(getThumbBmpPath(width, height), width, height);
+}
+
+bool Epub::generateThumbBmpFromSourceAt(const std::string& thumbPath, int targetWidth, int targetHeight) {
+  if (Storage.exists(thumbPath.c_str())) return true;
   if (Txt::isTxtOrMd(filepath)) {
     std::string companionCover = Txt::findCompanionCoverImage(filepath);
     if (companionCover.empty()) return false;
     setupCacheDir();
-    return generateThumbBmpForCover(height, companionCover);
+    return generateThumbBmpForCover(thumbPath, targetWidth, targetHeight, companionCover);
   }
   // Parser input and metadata outlive parsing but exceed the small task stack budget.
   auto metadata = makeUniqueNoThrow<BookMetadataCache::BookMetadata>();
@@ -1064,21 +1086,22 @@ bool Epub::generateThumbBmpFromSource(int height) {
   setupCacheDir();
   // A guide path can exist even if its image could not be resolved.
   if (noCoverPathFound) {
-    auto marker = Storage.open(getThumbBmpPath(height).c_str(), O_WRONLY | O_CREAT);
+    auto marker = Storage.open(thumbPath.c_str(), O_WRONLY | O_CREAT);
     if (!marker) LOG_ERR("EBP", "Could not cache missing thumbnail");
     return false;
   }
-  return generateThumbBmpForCover(height, metadata->coverItemHref);
+  return generateThumbBmpForCover(thumbPath, targetWidth, targetHeight, metadata->coverItemHref);
 }
 
-bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHref) const {
+bool Epub::generateThumbBmpForCover(const std::string& thumbPath, int targetWidth, int targetHeight,
+                                    const std::string& coverImageHref) const {
   if (coverImageHref.empty()) {
     LOG_DBG("EBP", "No known cover image for thumbnail");
     return false;
   }
 
   if (Txt::isTxtOrMd(filepath)) {
-    return Txt::convertCoverImageToBmp(coverImageHref, getThumbBmpPath(height), height);
+    return Txt::convertCoverImageToBmp(coverImageHref, thumbPath, targetHeight, false, false, targetWidth);
   }
 
   if (FsHelpers::hasJpgExtension(coverImageHref)) {
@@ -1092,15 +1115,12 @@ bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHre
     }
 
     HalFile thumbBmp;
-    if (!Storage.openFileForWrite("EBP", getThumbBmpPath(height), thumbBmp)) {
+    if (!Storage.openFileForWrite("EBP", thumbPath, thumbBmp)) {
       return false;
     }
-    // Use smaller target size for Continue Reading card (half of screen: 240x400)
     // Generate 1-bit BMP for fast home screen rendering (no gray passes needed)
-    int THUMB_TARGET_WIDTH = height * 0.6;
-    int THUMB_TARGET_HEIGHT = height;
-    const bool success = JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(coverJpg, thumbBmp, THUMB_TARGET_WIDTH,
-                                                                             THUMB_TARGET_HEIGHT);
+    const bool success =
+        JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(coverJpg, thumbBmp, targetWidth, targetHeight);
     // Explicitly close() files before calling Storage.remove()
     coverJpg.close();
     thumbBmp.close();
@@ -1108,7 +1128,7 @@ bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHre
 
     if (!success) {
       LOG_ERR("EBP", "Failed to generate thumb BMP from JPG cover image");
-      Storage.remove(getThumbBmpPath(height).c_str());
+      Storage.remove(thumbPath.c_str());
     }
     LOG_DBG("EBP", "Generated thumb BMP from JPG cover image, success: %s", success ? "yes" : "no");
     return success;
@@ -1123,13 +1143,11 @@ bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHre
     }
 
     HalFile thumbBmp;
-    if (!Storage.openFileForWrite("EBP", getThumbBmpPath(height), thumbBmp)) {
+    if (!Storage.openFileForWrite("EBP", thumbPath, thumbBmp)) {
       return false;
     }
-    int THUMB_TARGET_WIDTH = height * 0.6;
-    int THUMB_TARGET_HEIGHT = height;
     const bool success =
-        PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(coverPng, thumbBmp, THUMB_TARGET_WIDTH, THUMB_TARGET_HEIGHT);
+        PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(coverPng, thumbBmp, targetWidth, targetHeight);
     // Explicitly close() files before calling Storage.remove()
     coverPng.close();
     thumbBmp.close();
@@ -1137,13 +1155,13 @@ bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHre
 
     if (!success) {
       LOG_ERR("EBP", "Failed to generate thumb BMP from PNG cover image");
-      Storage.remove(getThumbBmpPath(height).c_str());
+      Storage.remove(thumbPath.c_str());
     }
     LOG_DBG("EBP", "Generated thumb BMP from PNG cover image, success: %s", success ? "yes" : "no");
     return success;
   } else if (FsHelpers::hasGifExtension(coverImageHref)) {
-    return generateGifBmp(*this, coverImageHref, getThumbBmpPath(height), [height](HalFile& gif, Print& bmp) {
-      return GifToBmpConverter::gifFileTo1BitBmpStreamWithSize(gif, bmp, height * 0.6, height);
+    return generateGifBmp(*this, coverImageHref, thumbPath, [targetWidth, targetHeight](HalFile& gif, Print& bmp) {
+      return GifToBmpConverter::gifFileTo1BitBmpStreamWithSize(gif, bmp, targetWidth, targetHeight);
     });
   } else {
     LOG_ERR("EBP", "Cover image is not a supported format, skipping thumbnail");
@@ -1151,7 +1169,7 @@ bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHre
 
   // Write an empty bmp file to avoid generation attempts in the future
   HalFile thumbBmp;
-  Storage.openFileForWrite("EBP", getThumbBmpPath(height), thumbBmp);
+  Storage.openFileForWrite("EBP", thumbPath, thumbBmp);
   return false;
 }
 
@@ -1212,7 +1230,29 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
   }
 
   if (Txt::isTxtOrMd(filepath)) {
-    return Txt::streamTxtToHtml(filepath, out);
+    if (itemHref == Txt::CONTENT_HREF) {
+      return Txt::streamTxtToHtml(filepath, out);
+    }
+    // Anything else a TXT/MD book references is an image next to the source file.
+    const std::string imagePath = Txt::resolveCompanionResource(filepath, FsHelpers::normalisePath(itemHref));
+    if (imagePath.empty()) {
+      LOG_DBG("EBP", "Rejected TXT/MD resource: %s", itemHref.c_str());
+      return false;
+    }
+    HalFile image;
+    if (!Storage.openFileForRead("EBP", imagePath, image)) return false;
+    // One transient buffer, freed on return; capped so a large chunkSize can't fragment DRAM.
+    const size_t bufSize = std::min<size_t>(chunkSize, 4096);
+    auto chunk = makeUniqueNoThrow<uint8_t[]>(bufSize);
+    if (!chunk) {
+      LOG_ERR("EBP", "OOM: %zu bytes for resource copy", bufSize);
+      return false;
+    }
+    int n;
+    while ((n = image.read(chunk.get(), bufSize)) > 0) {
+      if (out.write(chunk.get(), static_cast<size_t>(n)) != static_cast<size_t>(n)) return false;
+    }
+    return n == 0;
   }
 
   const std::string path = FsHelpers::normalisePath(itemHref);
@@ -1250,7 +1290,10 @@ bool Epub::extractItemToFile(const std::string& itemHref, const std::string& des
 bool Epub::getItemSize(const std::string& itemHref, size_t* size) const {
   if (Txt::isTxtOrMd(filepath)) {
     HalFile f;
-    if (Storage.openFileForRead("EBP", filepath, f)) {
+    const std::string resource = itemHref == Txt::CONTENT_HREF
+                                     ? filepath
+                                     : Txt::resolveCompanionResource(filepath, FsHelpers::normalisePath(itemHref));
+    if (!resource.empty() && Storage.openFileForRead("EBP", resource, f)) {
       if (size) *size = f.size();
       return true;
     }

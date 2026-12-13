@@ -1,24 +1,25 @@
 #include "FirmwareFlasher.h"
 
 #include <Arduino.h>
+#include <BootSwitch.h>
 #include <HalStorage.h>
 #include <Logging.h>
+#include <OtaBootSwitch.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
 #include <mbedtls/sha256.h>
 #include <spi_flash_mmap.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 
 #include "FirmwareBoardTag.h"
-#include "OtaBootSwitch.h"
 
 namespace firmware_flash {
 
 namespace {
-constexpr uint8_t ESP_IMAGE_MAGIC = 0xE9;
 constexpr size_t MIN_FIRMWARE_SIZE = 64 * 1024;
 constexpr size_t SEC = SPI_FLASH_SEC_SIZE;  // 4 KiB
 constexpr size_t BLK = 64 * 1024;           // 64 KiB block-erase granularity
@@ -67,6 +68,17 @@ const char* resultName(Result r) {
       return "OTADATA_FAIL";
   }
   return "?";
+}
+
+void describeUpdateTarget(char* out, size_t outLen, const char* emptyLabel) {
+  boot_switch::PassiveSlotInfo info = {};
+  if (boot_switch::peekPassiveSlot(info)) {
+    boot_switch::describeSlot(info, out, outLen);
+  } else if (info.label[0] != '\0') {
+    snprintf(out, outLen, "%s (%s)", info.label, emptyLabel);
+  } else if (outLen > 0) {
+    out[0] = '\0';
+  }
 }
 
 uint16_t runningPartitionChipId() {
@@ -135,7 +147,7 @@ Result validateImageFile(const char* sdPath, size_t partitionSize) {
     file.close();
     return Result::READ_FAIL;
   }
-  if (header[0] != ESP_IMAGE_MAGIC) {
+  if (header[0] != ota_boot::kEspImageMagic) {
     LOG_ERR("FLASH", "validate: bad magic 0x%02X", header[0]);
     file.close();
     return Result::BAD_MAGIC;
