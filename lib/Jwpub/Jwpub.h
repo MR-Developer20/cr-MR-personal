@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
+#include <string_view>
 
 // Text-first JWPUB (JW Library publication) loader.
 //
@@ -23,6 +25,10 @@ class Jwpub {
   // Full conversion: outer ZIP -> manifest -> key -> inner ZIP -> .db -> per-Document
   // decrypt/inflate/strip -> content text file. Sets `title` from the manifest.
   bool convert(const char* unreadableNotice);
+  // Manifest -> key/IV. Sets `title` from the manifest.
+  bool deriveKey(uint8_t keyIv[32]);
+  // Extract the inner database to `dbPath` (through a temporary contents.zip in the cache).
+  bool extractDatabase(const std::string& dbPath);
 
  public:
   explicit Jwpub(std::string path, std::string cacheBasePath);
@@ -36,6 +42,25 @@ class Jwpub {
   // Versioned so text cached by older firmware, which skipped large chapters, is rebuilt.
   [[nodiscard]] std::string getContentPath() const { return cachePath + "/content.v2.txt"; }
   [[nodiscard]] const std::string& getTitle() const { return title; }
+
+  // One entry of the publication's DatedText table (a daily text or a meeting week).
+  struct DatedEntry {
+    uint32_t firstDate = 0;  // YYYYMMDD, inclusive
+    uint32_t lastDate = 0;   // YYYYMMDD, inclusive
+    std::string html;        // simplified XHTML (see JwpubHtmlSimplifier)
+  };
+  // Dated publications the Today screen reads, recognised by file name:
+  // es27_E.jwpub (daily text) and mwb_E_202701.jwpub (meeting workbook).
+  enum class DatedKind : uint8_t { None, DailyText, MeetingWorkbook };
+  static DatedKind datedKindOf(std::string_view fileName);
+  // First day the file name says it covers, as YYYYMMDD (es27 -> 20270101,
+  // mwb_E_202701 -> 20270101), or 0 when the name has no date.
+  static uint32_t datedNameStart(std::string_view fileName);
+  enum class DatedResult : uint8_t { Covering, Upcoming, None, Error };
+  // Find the entry whose date range covers `date` (YYYYMMDD); when none does, the
+  // earliest one that starts after it (Upcoming). The database is extracted to the
+  // cache once and kept there for later lookups.
+  DatedResult findDatedEntry(uint32_t date, DatedEntry& entry);
 
   void setupCacheDir() const;
   bool clearCache() const;

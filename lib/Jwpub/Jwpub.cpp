@@ -13,6 +13,7 @@
 #include <string_view>
 
 #include "JwpubCrypto.h"
+#include "JwpubHtmlSimplifier.h"
 #include "JwpubManifest.h"
 
 namespace {
@@ -305,6 +306,7 @@ struct ContentSource {
     return plain;
   }
 };
+static_assert(JwpubCrypto::KEY_IV_SIZE == 32, "Jwpub.h declares the key buffer as 32 bytes");
 static_assert(sizeof(ContentSource::buf) % 16 == 0, "pieces must be whole AES blocks");
 
 enum class DocResult {
@@ -313,11 +315,12 @@ enum class DocResult {
   Abort,       // out of memory or SD error: may be temporary, so nothing is cached
 };
 
-// Decrypt, inflate and strip one document's Content into `buf`, flushing to `out` as it
-// grows. The caller has checked that Content is a non-empty value.
-DocResult appendDocumentText(const MiniSqlite::Cursor& cur, int contentCol,
-                             const uint8_t keyIv[JwpubCrypto::KEY_IV_SIZE], InflateStream& inflate, HalFile& out,
-                             std::string& buf) {
+// Decrypt and inflate one Content blob, passing the inflated bytes to `sink(data, len)`.
+// A sink that returns false stops the read with Abort. The caller has checked that Content
+// is a non-empty value.
+template <typename Sink>
+DocResult inflateContent(const MiniSqlite::Cursor& cur, int contentCol, const uint8_t keyIv[JwpubCrypto::KEY_IV_SIZE],
+                         InflateStream& inflate, Sink&& sink) {
   ContentSource src;
   if (!cur.openColumn(contentCol, src.column) || src.column.size() % 16 != 0) {
     return DocResult::Unreadable;
@@ -332,7 +335,6 @@ DocResult appendDocumentText(const MiniSqlite::Cursor& cur, int contentCol,
   inflate.setFill(&ContentSource::fill, &src);
   inflate.setZlibWrapped();
 
-  HtmlTextStripper stripper(buf);
   uint8_t chunk[1024];
   size_t docInflated = 0;
   DocResult result = DocResult::Unreadable;
@@ -340,7 +342,9 @@ DocResult appendDocumentText(const MiniSqlite::Cursor& cur, int contentCol,
     size_t produced = 0;
     const InflateStream::Status status = inflate.readAtMost(chunk, sizeof(chunk), &produced);
     if (produced > 0) {
-      stripper.feed(chunk, produced);
+      if (!sink(chunk, produced)) {
+        return DocResult::Abort;
+      }
       docInflated += produced;
       if (docInflated > MAX_DOC_INFLATED) {  // runaway / zlib-bomb guard
         break;
@@ -353,12 +357,22 @@ DocResult appendDocumentText(const MiniSqlite::Cursor& cur, int contentCol,
     if (status == InflateStream::Status::Error || (status == InflateStream::Status::Ok && produced == 0)) {
       break;
     }
-    if (!flushIfLarge(out, buf, 4096)) {
-      return DocResult::Abort;
-    }
   }
-  stripper.finish();
   return src.readError ? DocResult::Abort : result;
+}
+
+// Decrypt, inflate and strip one document's Content into `buf`, flushing to `out` as it
+// grows. The caller has checked that Content is a non-empty value.
+DocResult appendDocumentText(const MiniSqlite::Cursor& cur, int contentCol,
+                             const uint8_t keyIv[JwpubCrypto::KEY_IV_SIZE], InflateStream& inflate, HalFile& out,
+                             std::string& buf) {
+  HtmlTextStripper stripper(buf);
+  const DocResult result = inflateContent(cur, contentCol, keyIv, inflate, [&](const uint8_t* data, size_t len) {
+    stripper.feed(data, len);
+    return flushIfLarge(out, buf, 4096);
+  });
+  stripper.finish();
+  return result;
 }
 
 // Read every Document, decrypt/inflate/strip its Content, and write the concatenated text
@@ -461,8 +475,7 @@ bool Jwpub::clearCache() const {
   return true;
 }
 
-bool Jwpub::convert(const char* unreadableNotice) {
-  // 1. Outer ZIP → manifest.json → key/IV.
+bool Jwpub::deriveKey(uint8_t keyIv[JwpubCrypto::KEY_IV_SIZE]) {
   ZipFile outer(filepath);
   size_t manifestSize = 0;
   uint8_t* manifestRaw = outer.readFileToMemory("manifest.json", &manifestSize, /*trailingNullByte=*/true);
@@ -480,18 +493,15 @@ bool Jwpub::convert(const char* unreadableNotice) {
   if (!manifest.title.empty()) {
     title = manifest.title;
   }
-  uint8_t keyIv[JwpubCrypto::KEY_IV_SIZE];
-  if (!JwpubCrypto::deriveKeyIv(manifest.mepsLanguageIndex, manifest.symbol, manifest.year, manifest.issueTagNumber,
-                                keyIv)) {
-    return false;
-  }
+  return JwpubCrypto::deriveKeyIv(manifest.mepsLanguageIndex, manifest.symbol, manifest.year, manifest.issueTagNumber,
+                                  keyIv);
+}
 
-  // 2. Stage the inner `contents` ZIP, then extract the `.db` from it.
+bool Jwpub::extractDatabase(const std::string& dbPath) {
   setupCacheDir();
   const std::string contentsPath = cachePath + "/contents.zip";
-  const std::string dbPath = cachePath + "/pub.db";
-
   {
+    ZipFile outer(filepath);
     HalFile out;
     if (!Storage.openFileForWrite("JWPUB", contentsPath, out)) {
       return false;
@@ -521,6 +531,21 @@ bool Jwpub::convert(const char* unreadableNotice) {
   if (!extractedDb) {
     LOG_ERR("JWPUB", "failed to extract database");
     Storage.remove(dbPath.c_str());
+    return false;
+  }
+  return true;
+}
+
+bool Jwpub::convert(const char* unreadableNotice) {
+  // 1. Outer ZIP → manifest.json → key/IV.
+  uint8_t keyIv[JwpubCrypto::KEY_IV_SIZE];
+  if (!deriveKey(keyIv)) {
+    return false;
+  }
+
+  // 2. Stage the inner `contents` ZIP, then extract the `.db` from it.
+  const std::string dbPath = cachePath + "/pub.db";
+  if (!extractDatabase(dbPath)) {
     return false;
   }
 
@@ -573,4 +598,146 @@ bool Jwpub::load(const char* unreadableNotice) {
   }
   loaded = true;
   return true;
+}
+
+Jwpub::DatedResult Jwpub::findDatedEntry(const uint32_t date, DatedEntry& entry) {
+  // Simplified entries are a few KB; the cap only stops a hostile file from filling the heap.
+  constexpr size_t MAX_DATED_HTML = 32 * 1024;
+
+  uint8_t keyIv[JwpubCrypto::KEY_IV_SIZE];
+  if (!deriveKey(keyIv)) {
+    return DatedResult::Error;
+  }
+  // Kept between lookups: extracting the database is the slow step (~2 MB for a year).
+  const std::string dbPath = cachePath + "/dated.db";
+  if (!Storage.exists(dbPath.c_str())) {
+    const std::string partPath = dbPath + ".part";
+    if (!extractDatabase(partPath)) {
+      return DatedResult::Error;
+    }
+    if (!Storage.rename(partPath.c_str(), dbPath.c_str())) {
+      Storage.remove(partPath.c_str());
+      return DatedResult::Error;
+    }
+  }
+
+  MiniSqlite db;
+  MiniSqlite::TableInfo table;
+  if (!db.open(dbPath) || !db.findTable("DatedText", table)) {
+    LOG_ERR("JWPUB", "no DatedText table in %s", filepath.c_str());
+    return DatedResult::None;
+  }
+  const int firstCol = table.columnIndex("FirstDateOffset");
+  const int lastCol = table.columnIndex("LastDateOffset");
+  const int contentCol = table.columnIndex("Content");
+  if (firstCol < 0 || lastCol < 0 || contentCol < 0) {
+    LOG_ERR("JWPUB", "DatedText table lacks date or content columns");
+    return DatedResult::None;
+  }
+
+  // Pass 1 finds the row; pass 2 reads it, so no Content is read for rows we skip.
+  int64_t chosenRowid = 0;
+  bool found = false;
+  bool covering = false;
+  {
+    MiniSqlite::Cursor cur = db.scan(table.rootPage);
+    while (cur.next()) {
+      int64_t first = 0;
+      int64_t last = 0;
+      if (!cur.getInt(firstCol, first) || !cur.getInt(lastCol, last) || first <= 0 || last < first) {
+        continue;
+      }
+      if (static_cast<int64_t>(date) >= first && static_cast<int64_t>(date) <= last) {
+        chosenRowid = cur.rowid();
+        entry.firstDate = static_cast<uint32_t>(first);
+        entry.lastDate = static_cast<uint32_t>(last);
+        found = covering = true;
+        break;
+      }
+      if (first > static_cast<int64_t>(date) && (!found || first < static_cast<int64_t>(entry.firstDate))) {
+        chosenRowid = cur.rowid();
+        entry.firstDate = static_cast<uint32_t>(first);
+        entry.lastDate = static_cast<uint32_t>(last);
+        found = true;
+      }
+    }
+    if (!cur.ok()) {
+      return DatedResult::Error;
+    }
+  }
+  if (!found) {
+    return DatedResult::None;
+  }
+
+  MiniSqlite::Cursor cur = db.scan(table.rootPage);
+  bool positioned = false;
+  while (!positioned && cur.next()) {
+    positioned = cur.rowid() == chosenRowid;
+  }
+  if (!positioned || cur.isNull(contentCol)) {
+    return DatedResult::Error;
+  }
+  entry.html.clear();
+  InflateStream inflate;
+  JwpubHtmlSimplifier simplifier(entry.html, MAX_DATED_HTML);
+  const DocResult result =
+      inflateContent(cur, contentCol, keyIv, inflate, [&simplifier](const uint8_t* data, size_t len) {
+        simplifier.feed(data, len);
+        return simplifier.ok();
+      });
+  if (result != DocResult::Ok) {
+    LOG_ERR("JWPUB", "dated entry rowid=%lld unreadable", static_cast<long long>(chosenRowid));
+    entry.html.clear();
+    return DatedResult::Error;
+  }
+  return covering ? DatedResult::Covering : DatedResult::Upcoming;
+}
+
+Jwpub::DatedKind Jwpub::datedKindOf(std::string_view name) {
+  if (!FsHelpers::hasJwpubExtension(name)) {
+    return DatedKind::None;
+  }
+  const auto startsWith = [name](std::string_view prefix) {
+    if (name.size() < prefix.size()) return false;
+    for (size_t i = 0; i < prefix.size(); i++) {
+      if ((name[i] | 0x20) != prefix[i]) return false;
+    }
+    return true;
+  };
+  const auto isDigit = [](char c) { return c >= '0' && c <= '9'; };
+  // "es" + two-digit year, so other "es..." names (e.g. "esv.jwpub") are not taken.
+  if (startsWith("es") && name.size() > 4 && isDigit(name[2]) && isDigit(name[3])) {
+    return DatedKind::DailyText;
+  }
+  if (startsWith("mwb")) {
+    return DatedKind::MeetingWorkbook;
+  }
+  return DatedKind::None;
+}
+
+uint32_t Jwpub::datedNameStart(std::string_view name) {
+  const auto digits = [name](size_t pos, size_t count, uint32_t& out) {
+    if (pos + count > name.size()) return false;
+    out = 0;
+    for (size_t i = pos; i < pos + count; i++) {
+      if (name[i] < '0' || name[i] > '9') return false;
+      out = out * 10 + static_cast<uint32_t>(name[i] - '0');
+    }
+    return true;
+  };
+  uint32_t value = 0;
+  switch (datedKindOf(name)) {
+    case DatedKind::DailyText:
+      return digits(2, 2, value) ? (2000 + value) * 10000 + 101 : 0;
+    case DatedKind::MeetingWorkbook: {
+      // The issue is the last "_YYYYMM" before the extension.
+      const size_t underscore = name.rfind('_');
+      if (underscore == std::string_view::npos || !digits(underscore + 1, 6, value)) return 0;
+      const uint32_t month = value % 100;
+      return month >= 1 && month <= 12 ? value * 100 + 1 : 0;
+    }
+    case DatedKind::None:
+      break;
+  }
+  return 0;
 }
