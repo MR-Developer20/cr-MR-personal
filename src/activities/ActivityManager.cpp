@@ -32,6 +32,7 @@
 #include "reader/RemoteTurnGate.h"
 #include "settings/OpdsServerListActivity.h"
 #include "settings/SettingsListActivity.h"
+#include "today/TodayActivity.h"
 #include "todo/TodoBleSync.h"
 #include "todo/TodoListActivity.h"
 #include "util/BmpViewerActivity.h"
@@ -346,6 +347,8 @@ void ActivityManager::goToPlugins() {
 
 void ActivityManager::goToTodo() { replaceActivity(std::make_unique<TodoListActivity>(renderer, mappedInput)); }
 
+void ActivityManager::goToToday() { replaceActivity(std::make_unique<TodayActivity>(renderer, mappedInput)); }
+
 void ActivityManager::goToReader(std::string path, const bool allowFastInitialRefresh) {
   if (path.empty()) {
     goToFileBrowser("/");
@@ -395,6 +398,8 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
       initialMenuItem = HomeMenuItem::FILE_TRANSFER;
     } else if (activityName == "TodoList") {
       initialMenuItem = HomeMenuItem::TODO;
+    } else if (activityName == "Today") {
+      initialMenuItem = HomeMenuItem::TODAY;
     } else if (activityName == "Settings" || activityName == "SettingsList") {
       initialMenuItem = HomeMenuItem::SETTINGS_MENU;
     }

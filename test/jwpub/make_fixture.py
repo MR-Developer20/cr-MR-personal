@@ -39,6 +39,21 @@ def encrypt(plain):
     return enc.update(padded) + enc.finalize()
 
 
+def write_jwpub(path, db_bytes):
+    """Wraps a database in the inner `contents` ZIP and the outer .jwpub ZIP."""
+    inner = io.BytesIO()
+    with zipfile.ZipFile(inner, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(zipfile.ZipInfo("tst27_E.db", (2026, 12, 13, 0, 0, 0)), db_bytes, zipfile.ZIP_DEFLATED)
+    manifest = {"name": "tst27_E.jwpub", "hash": "0", "contentFormat": "z-a", "publication": PUBLICATION}
+    outer = io.BytesIO()
+    with zipfile.ZipFile(outer, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(zipfile.ZipInfo("manifest.json", (2026, 12, 13, 0, 0, 0)), json.dumps(manifest),
+                   zipfile.ZIP_DEFLATED)
+        z.writestr(zipfile.ZipInfo("contents", (2026, 12, 13, 0, 0, 0)), inner.getvalue(), zipfile.ZIP_STORED)
+    with open(path, "wb") as f:
+        f.write(outer.getvalue())
+
+
 def big_paragraphs():
     # Random words compress poorly, so the ciphertext spans many overflow pages.
     rng = random.Random(27)
@@ -79,22 +94,11 @@ def main():
         db.close()
         db_bytes = open(db_path, "rb").read()
 
-    inner = io.BytesIO()
-    with zipfile.ZipFile(inner, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(zipfile.ZipInfo("tst27_E.db", (2026, 12, 13, 0, 0, 0)), db_bytes, zipfile.ZIP_DEFLATED)
-    manifest = {"name": "tst27_E.jwpub", "hash": "0", "contentFormat": "z-a", "publication": PUBLICATION}
-    outer = io.BytesIO()
-    with zipfile.ZipFile(outer, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(zipfile.ZipInfo("manifest.json", (2026, 12, 13, 0, 0, 0)), json.dumps(manifest),
-                   zipfile.ZIP_DEFLATED)
-        z.writestr(zipfile.ZipInfo("contents", (2026, 12, 13, 0, 0, 0)), inner.getvalue(), zipfile.ZIP_STORED)
-
+    write_jwpub(os.path.join(HERE, "fixtures", "synthetic.jwpub"), db_bytes)
     fixtures = os.path.join(HERE, "fixtures")
-    with open(os.path.join(fixtures, "synthetic.jwpub"), "wb") as f:
-        f.write(outer.getvalue())
     with open(os.path.join(fixtures, "synthetic.expected.txt"), "w", encoding="utf-8", newline="") as f:
         f.write(expected)
-    print(f"synthetic.jwpub: {len(outer.getvalue())} bytes; long chapter ciphertext: {len(docs[1][1])} bytes")
+    print(f"long chapter ciphertext: {len(docs[1][1])} bytes")
 
 
 if __name__ == "__main__":
