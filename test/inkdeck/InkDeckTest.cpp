@@ -299,26 +299,26 @@ TEST(InkDeckViews, EveryScreenDraws) {
     EXPECT_GT(panel.inked(), 500u) << name;
   };
 
-  render("switcher", Orientation::Portrait, [](auto& t, views::Screen s) {
+  render("switcher", Orientation::LandscapeCounterClockwise, [](auto& t, views::Screen s) {
     const views::MenuItem items[] = {{"Write", "Markdown notes"},
                                      {"Timer", "Countdown and stopwatch"},
                                      {"Keyboard", "Keychron K3 connected"},
                                      {"CrossPoint", "Switch to the reader"}};
-    views::drawMenu(t, s, "InkDeck", "Battery 82%", items, 4, 0, views::Hints{{"", "Open", "Up", "Down"}});
+    views::drawMenu(t, s, "InkDeck", "Battery 82%", items, 4, 0, views::Hints{{"", "Open", "Down", "Up"}});
   });
 
-  render("timer", Orientation::Portrait, [](auto& t, views::Screen s) {
+  render("timer", Orientation::LandscapeCounterClockwise, [](auto& t, views::Screen s) {
     Timer timer;
     timer.startPause(0);
     views::drawTimer(t, s, timer, 4 * 60000 + 12000);
   });
 
-  render("timer-idle", Orientation::Portrait, [](auto& t, views::Screen s) {
+  render("timer-idle", Orientation::LandscapeCounterClockwise, [](auto& t, views::Screen s) {
     Timer timer;
     views::drawTimer(t, s, timer, 0);
   });
 
-  render("timer-done", Orientation::Portrait, [](auto& t, views::Screen s) {
+  render("timer-done", Orientation::LandscapeCounterClockwise, [](auto& t, views::Screen s) {
     Timer timer;
     views::drawTimerFinished(t, s, timer);
   });
@@ -342,14 +342,14 @@ TEST(InkDeckViews, EveryScreenDraws) {
     views::drawEditor(t, s, editor, views::EditorChrome{"A quiet morning.md", nullptr});
   });
 
-  render("message", Orientation::Portrait, [](auto& t, views::Screen s) {
+  render("message", Orientation::LandscapeCounterClockwise, [](auto& t, views::Screen s) {
     views::drawMessage(t, s, "Switch to CrossPoint?",
                        "The other slot holds app0: 2.1.0.\n\nInkDeck stays installed. To come back, hold Up while "
                        "pressing Power, or use Settings in CrossPoint.",
-                       views::Hints{{"Cancel", "Switch", "", ""}});
+                       views::Hints{{"Back", "Switch", "", ""}});
   });
 
-  render("sleep", Orientation::Portrait, [](auto& t, views::Screen s) { views::drawSleep(t, s); });
+  render("sleep", Orientation::LandscapeCounterClockwise, [](auto& t, views::Screen s) { views::drawSleep(t, s); });
 }
 
 TEST(InkDeckTextBuffer, LoadNormalizesLineEndings) {
