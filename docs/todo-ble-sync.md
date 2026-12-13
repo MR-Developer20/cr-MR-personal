@@ -1,8 +1,13 @@
 # To-do list and phone sync over Bluetooth
 
 The **To-do** screen on Home shows a checklist stored on the SD card at `/.crosspoint/todo.json`.
-Items can be checked and unchecked on the device. **Sync with phone** exchanges the list with a
-companion app over Bluetooth Low Energy (BLE).
+Items can be checked and unchecked on the device. A short click of the power button on this screen
+exchanges the list with a companion app over Bluetooth Low Energy (BLE). The sync status is shown
+above the first item. Holding the power button still puts the device to sleep. The click's global
+action still runs too: with **Settings → Controls → Power button → Short click** set to **Refresh
+Screen**, the screen also refreshes. The list cannot be synced when the click never reaches the
+screen: Short click set to **Sleep**, Paper Mono with Short click on Ignore or Sleep, and boards
+where Confirm and power share one key.
 
 The phone app owns the list. It adds, renames, deletes and orders items. The device only flips the
 done state, sends those changes to the phone, and then takes the phone's full list as the new truth.
@@ -14,7 +19,7 @@ roles are the reverse of a typical accessory:
 
 - **Phone app: GATT peripheral (server).** While the app is open it advertises the to-do service
   UUID and serves the three characteristics below.
-- **Device: GATT central (client).** When the user picks **Sync with phone**, it scans for 15
+- **Device: GATT central (client).** When the user clicks the power button, it scans for 15
   seconds, connects to the first connectable device that advertises the service, writes, reads,
   and disconnects. The radio is off again when the sync ends.
 
