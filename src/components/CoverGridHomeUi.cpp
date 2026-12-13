@@ -12,10 +12,11 @@
 #include "UITheme.h"
 #include "icons/blocks.h"
 #include "icons/book.h"
-#include "icons/bookmark.h"
+#include "icons/calendar.h"
 #include "icons/folder.h"
 #include "icons/library.h"
 #include "icons/settings2.h"
+#include "icons/todo.h"
 #include "icons/transfer.h"
 #include "util/BookProgress.h"
 
@@ -40,8 +41,10 @@ const uint8_t* tabBitmap(const UIIcon icon) {
       return BlocksIcon;
     case Transfer:
       return TransferIcon;
-    case Bookmark:
-      return BookmarkIcon;
+    case Todo:
+      return TodoIcon;
+    case Calendar:
+      return CalendarIcon;
     case Settings:
       return Settings2Icon;
     default:

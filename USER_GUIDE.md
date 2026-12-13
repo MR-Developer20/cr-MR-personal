@@ -671,7 +671,7 @@ Items are added, renamed, deleted and ordered in a phone app that implements the
 
 ### 3.10 Today
 
-**Today** has two rows: **Daily text** and **Midweek meeting**. Choose one to read today's entry. Use the page buttons to turn pages and **Back** to return.
+**Today** opens straight to today's daily text. Use the page buttons to turn pages. Press **Back** to see two rows, **Daily text** and **Midweek meeting**; choose **Midweek meeting** for this week's program, and **Back** again to return Home.
 
 - Copy the publications to the SD card, in the root or in a folder directly under it. Daily texts are found by names like `es27_E.jwpub` (`es` and a two-digit year). Meeting workbooks are found by names like `mwb_E_202701.jwpub`. You can keep several years or issues; the date in the name is used to skip files that cannot cover today.
 - The date comes from the device clock and the timezone in **Settings**. If the clock has never been set, the row says so: connect to Wi-Fi to set it. The entry starts with its date, so a wrong clock is easy to spot.
