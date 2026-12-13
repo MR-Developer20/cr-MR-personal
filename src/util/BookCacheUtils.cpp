@@ -12,6 +12,18 @@
 
 #include "ClippingStore.h"
 
+namespace {
+std::string getBookCachePath(const std::string& path) {
+  if (FsHelpers::hasReflowableBookExtension(path)) {
+    return Epub::findCachePath(path, "/.crosspoint");
+  }
+  if (FsHelpers::hasXtcExtension(path)) {
+    return Xtc(path, "/.crosspoint").getCachePath();
+  }
+  return "";
+}
+}  // namespace
+
 bool isBookCacheDirectoryName(const char* name) {
   if (!name) {
     return false;
@@ -31,16 +43,18 @@ bool isBookCacheDirectoryName(const char* name) {
 }
 
 void clearBookCache(const std::string& path) {
-  if (FsHelpers::hasReflowableBookExtension(path)) {
-    Epub(path, "/.crosspoint").clearCache();
-  } else if (FsHelpers::hasXtcExtension(path)) {
-    Xtc(path, "/.crosspoint").clearCache();
-  } else if (FsHelpers::hasJwpubExtension(path)) {
+  if (FsHelpers::hasJwpubExtension(path)) {
+    // Clear the text's EPUB cache first: its key needs content.v2.txt to exist.
     Jwpub jwpub(path, "/.crosspoint");
     Epub(jwpub.getContentPath(), "/.crosspoint").clearCache();
     jwpub.clearCache();
-  } else {
+    LOG_DBG("BookCache", "Done checking metadata cache for: %s", path.c_str());
     return;
+  }
+  const std::string cachePath = getBookCachePath(path);
+  if (cachePath.empty()) return;
+  if (Storage.exists(cachePath.c_str()) && !Storage.removeDir(cachePath.c_str())) {
+    LOG_ERR("BookCache", "Failed to clear cache: %s", cachePath.c_str());
   }
   LOG_DBG("BookCache", "Done checking metadata cache for: %s", path.c_str());
 }
@@ -68,8 +82,11 @@ void sleepImageChanged(const char* path) {
 }
 
 bool removeBookFile(const std::string& path) {
+  const std::string cachePath = getBookCachePath(path);
   if (!Storage.remove(path.c_str())) return false;
   sleepImageChanged(path.c_str());
-  clearBookCache(path);
+  if (!cachePath.empty() && Storage.exists(cachePath.c_str()) && !Storage.removeDir(cachePath.c_str())) {
+    LOG_ERR("BookCache", "Failed to clear cache after deleting book: %s", cachePath.c_str());
+  }
   return ClippingStore::deleteForFilePath(path, "epub");
 }

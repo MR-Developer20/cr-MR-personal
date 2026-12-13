@@ -1,7 +1,8 @@
 # File Formats
 
-These formats describe the SD-card cache files under `/.crosspoint/epub_<hash>/`
-(`.txt` and `.md` files use the same layout — see "TXT and Markdown content" below).
+These formats describe the SD-card cache files under
+`/.crosspoint/epub_<hash>_<size>_<mtime>/` (`.txt` and `.md` files use the same
+layout — see "TXT and Markdown content" below).
 All POD fields are written in the ESP32 little-endian representation used by
 `Serialization.h`; strings are length-prefixed UTF-8.
 
