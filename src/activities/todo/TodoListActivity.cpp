@@ -34,8 +34,7 @@ void TodoListActivity::onEnter() {
   watchingSync = false;
   lastSyncTruncated = false;
   rebuildRows();
-  // Start on the first item; with none, on the sync row.
-  nav.selected = rowItems.size() > 1 ? 1 : 0;
+  nav.selected = 0;
 }
 
 // Runs with the render lock held (ActivityManager::exitActivity).
@@ -52,22 +51,17 @@ void TodoListActivity::rebuildRows() {
   RenderLock lock(*this);
   const auto& items = TODO_STORE.getItems();
   rowItems.clear();
-  rowItems.reserve(items.size() + 1);
-
-  fui::ListItem sync;
-  sync.label = tr(STR_TODO_SYNC);
-  sync.subtitle = syncStatusText();
-  sync.actionValue = 0;
-  rowItems.push_back(sync);
+  rowItems.reserve(items.size());
 
   for (size_t i = 0; i < items.size(); ++i) {
     fui::ListItem row;
     row.label = items[i].text.c_str();
     row.toggle = true;
     row.toggleChecked = items[i].done;
-    row.actionValue = static_cast<int16_t>(i + 1);
+    row.actionValue = static_cast<int16_t>(i);
     rowItems.push_back(row);
   }
+  if (!rowItems.empty()) rowItems[0].sectionHeading = syncStatusText();
 }
 
 const char* TodoListActivity::syncStatusText() const {
@@ -103,6 +97,8 @@ void TodoListActivity::startSync() {
   watchingSync = todosync::start(TODO_STORE.getItems());
   shownState = watchingSync ? todosync::State::Searching : todosync::State::Failed;
   rebuildRows();
+  // The status heading sits above the first item.
+  if (!rowItems.empty()) moveSelectionTo(0);
 }
 
 // Caller holds the render lock or is the only one touching the rows: their labels point
@@ -129,7 +125,7 @@ void TodoListActivity::loop() {
         RenderLock lock(*this);
         changed = takeSyncResult();
         // The rows point into the old items until they are rebuilt.
-        rowItems.resize(1);
+        rowItems.clear();
       }
       if (changed && !TODO_STORE.saveToFile()) LOG_ERR("TODO", "Could not save synced list");
       LOG_INF("TODO", "Synced %zu items", TODO_STORE.getItems().size());
@@ -139,21 +135,24 @@ void TodoListActivity::loop() {
   }
   shownState = state;
   rebuildRows();
-  if (nav.selected >= listCount()) moveSelectionTo(listCount() - 1);
+  // Show the status heading above the first item; the list may have been scrolled meanwhile.
+  moveSelectionTo(0);
+}
+
+// The power button takes over its short click here; holding it still sleeps (main.cpp).
+bool TodoListActivity::handleCustomInput() {
+  if (!mappedInput.wasPowerSingleClick()) return false;
+  startSync();
   requestUpdate();
+  return true;
 }
 
 void TodoListActivity::activateIndex(const int index) {
   nav.selected = index;
-  if (index == 0) {
-    startSync();
-    requestUpdate();
-    return;
-  }
   // The list is being replaced while a sync runs, until loop() has taken its result.
   if (watchingSync || todosync::active()) return;
   auto& items = TODO_STORE.getItems();
-  const size_t item = static_cast<size_t>(index - 1);
+  const size_t item = static_cast<size_t>(index);
   if (item >= items.size()) return;
   items[item].done = !items[item].done;
   rowItems[index].toggleChecked = items[item].done;
@@ -175,6 +174,12 @@ void TodoListActivity::buildScreen(UiScreen& screen) {
                   static_cast<int16_t>(safe.x)});
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
+  if (rowItems.empty()) {
+    // No first item to carry the status heading: show it here, or what to do when idle.
+    const char* message = shownState == todosync::State::Idle ? tr(STR_TODO_EMPTY) : syncStatusText();
+    screen.centeredText(message, screen.theme().bodyText);
+    return;
+  }
   fui::ListProps props;
   props.items = rowItems.data();
   props.count = static_cast<uint16_t>(rowItems.size());
@@ -183,9 +188,4 @@ void TodoListActivity::buildScreen(UiScreen& screen) {
   wrapItemLabels(props, screen.theme().bodyText);
   syncListViewport(screen, props);
   screen.list(props);
-
-  if (rowItems.size() == 1) {
-    screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
-    screen.centeredText(tr(STR_TODO_EMPTY), screen.theme().bodyText);
-  }
 }

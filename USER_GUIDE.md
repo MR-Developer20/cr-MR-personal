@@ -667,11 +667,11 @@ See [docs/sd-card-fonts.md](./docs/sd-card-fonts.md) for full installation detai
 
 **To-do** shows a checklist kept on the SD card. Press **Confirm** on an item to check or uncheck it. Long items wrap onto a second line and end in "…" if they are longer still.
 
-Items are added, renamed, deleted and ordered in a phone app that implements the [to-do sync protocol](./docs/todo-ble-sync.md); none is included with the firmware. Open the app on your phone, then choose **Sync with phone**. The device sends your checkmarks to the app, then replaces its list with the app's list. It keeps the first 50 items and cuts long item text. If it says Bluetooth is busy, wait a moment and try again.
+Items are added, renamed, deleted and ordered in a phone app that implements the [to-do sync protocol](./docs/todo-ble-sync.md); none is included with the firmware. Open the app on your phone, then click the power button on the To-do screen. The sync status is shown above the first item. Holding the power button still puts the device to sleep. The device sends your checkmarks to the app, then replaces its list with the app's list. It keeps the first 50 items and cuts long item text. If it says Bluetooth is busy, wait a moment and try again.
 
 ### 3.10 Today
 
-**Today** has two rows: **Daily text** and **Midweek meeting**. Choose one to read today's entry. Use the page buttons to turn pages and **Back** to return.
+**Today** opens straight to today's daily text. Use the page buttons to turn pages. Press **Back** to see two rows, **Daily text** and **Midweek meeting**; choose **Midweek meeting** for this week's program, and **Back** again to return Home.
 
 - Copy the publications to the SD card, in the root or in a folder directly under it. Daily texts are found by names like `es27_E.jwpub` (`es` and a two-digit year). Meeting workbooks are found by names like `mwb_E_202701.jwpub`. You can keep several years or issues; the date in the name is used to skip files that cannot cover today.
 - The date comes from the device clock and the timezone in **Settings**. If the clock has never been set, the row says so: connect to Wi-Fi to set it. The entry starts with its date, so a wrong clock is easy to spot.

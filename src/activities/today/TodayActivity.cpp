@@ -95,12 +95,27 @@ void TodayActivity::onEnter() {
   UiListActivity::onEnter();
   rows[ROW_DAILY_TEXT].label = tr(STR_TODAY_DAILY_TEXT);
   rows[ROW_MEETING].label = tr(STR_TODAY_MEETING);
-  const char* hint = localDateToday() == 0 ? tr(STR_TODAY_CLOCK_NOT_SET) : nullptr;
+  const bool clockSet = localDateToday() != 0;
+  rows[ROW_DAILY_TEXT].subtitle = clockSet ? tr(STR_TODAY_DAILY_TEXT_HINT) : tr(STR_TODAY_CLOCK_NOT_SET);
+  rows[ROW_MEETING].subtitle = clockSet ? tr(STR_TODAY_MEETING_HINT) : tr(STR_TODAY_CLOCK_NOT_SET);
   for (size_t i = 0; i < rows.size(); ++i) {
-    rows[i].subtitle = hint;
     rows[i].actionValue = static_cast<int16_t>(i);
   }
   nav.selected = 0;
+  dailyTextOpened = false;
+}
+
+void TodayActivity::loop() {
+  // Opened from loop() rather than onEnter(), once the list has been set up to return to.
+  if (!dailyTextOpened) {
+    dailyTextOpened = true;
+    if (localDateToday() != 0) {
+      nav.selected = ROW_DAILY_TEXT;
+      open(ROW_DAILY_TEXT);
+      return;
+    }
+  }
+  UiListActivity::loop();
 }
 
 void TodayActivity::activateIndex(const int index) {
@@ -158,12 +173,13 @@ void TodayActivity::open(const int index) {
 
   if (result != Jwpub::DatedResult::Covering && result != Jwpub::DatedResult::Upcoming) {
     LOG_INF("TODAY", "No entry for %lu in %zu file(s)", static_cast<unsigned long>(today), files.size());
-    setStatus(index, !anyFile                              ? tr(STR_TODAY_NO_FILE)
+    const char* noFile = index == ROW_DAILY_TEXT ? tr(STR_TODAY_NO_ES_FILE) : tr(STR_TODAY_NO_MWB_FILE);
+    setStatus(index, !anyFile                              ? noFile
                      : result == Jwpub::DatedResult::Error ? tr(STR_TODAY_UNREADABLE)
                                                            : tr(STR_TODAY_NO_ENTRY));
     return;
   }
-  setStatus(index, nullptr);
+  setStatus(index, index == ROW_DAILY_TEXT ? tr(STR_TODAY_DAILY_TEXT_HINT) : tr(STR_TODAY_MEETING_HINT));
   if (result == Jwpub::DatedResult::Upcoming) {
     // Pasted into markup as is: the string must not contain '<' or '&'.
     entry.html.insert(0, std::string("<p><em>") + tr(STR_TODAY_UPCOMING) + "</em></p>");
@@ -204,9 +220,9 @@ void TodayActivity::buildScreen(UiScreen& screen) {
   props.count = static_cast<uint16_t>(rows.size());
   props.action = ACTION_ROW;
   props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
+  // Status lines name the missing file; let them wrap instead of being cut.
+  props.subtitleText = screen.theme().smallText;
+  props.subtitleText.maxLines = 2;
   syncListViewport(screen, props);
   screen.list(props);
-
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
-  screen.centeredText(tr(STR_TODAY_FILE_HINT), screen.theme().bodyText);
 }

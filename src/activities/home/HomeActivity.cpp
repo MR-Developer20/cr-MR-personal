@@ -109,10 +109,10 @@ const char* menuEntryLabel(const HomeMenuItem item, UIIcon& icon) {
       icon = Transfer;
       return tr(STR_FILE_TRANSFER);
     case HomeMenuItem::TODO:
-      icon = Bookmark;
+      icon = Todo;
       return tr(STR_TODO_LIST);
     case HomeMenuItem::TODAY:
-      icon = Book;
+      icon = Calendar;
       return tr(STR_TODAY);
     default:
       icon = Settings;

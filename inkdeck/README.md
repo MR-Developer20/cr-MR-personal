@@ -10,12 +10,16 @@ purpose: it starts on an app switcher and has two apps.
 
 ## Using it
 
+Every screen is landscape: hold the device sideways with the front buttons on
+the right. From the bottom, they are Back, Confirm, Left and Right. On Home,
+Keyboard, Timer and the switch screen, labels next to them say what each does.
+
 | Screen | Buttons |
 | --- | --- |
-| Home | Up/Down or Left/Right choose, Confirm opens |
-| Timer | Confirm start/pause, Back reset, then home. While stopped: Left/Right set the minutes (1-minute steps up to 10, then 5), Up/Down switch timer or stopwatch |
-| Notes | Up/Down choose, Confirm open, Back home |
-| Editor | Up/Down page, Back saves and closes |
+| Home | Right (top) or side Up moves up, Left or side Down moves down, Confirm opens |
+| Timer | Confirm start/pause, Back reset, then home. While stopped: Left/Right set the minutes (1-minute steps up to 10, then 5; the labels show the step), side Up/Down switch timer or stopwatch |
+| Notes | as on Home, Confirm open, Back home |
+| Editor | side Up/Down page, Back saves and closes |
 
 Power sleeps the device from any screen (a running timer stops). Without an
 SD card InkDeck only shows a message; the switch to CrossPoint still works. With no input

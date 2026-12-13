@@ -41,10 +41,9 @@ constexpr unsigned long kIdleSleepMs = 10UL * 60UL * 1000UL;
 constexpr unsigned long kAutosaveMs = 3000;
 // Fast refreshes leave ghosting; a half refresh every so often clears it.
 constexpr int kFastRefreshesPerClean = 30;
-// The editor is used with the device propped up sideways, buttons on the right.
-constexpr freeink::ui::Orientation kWriterOrientation = freeink::ui::Orientation::LandscapeCounterClockwise;
+// Every screen is landscape: the device sits sideways, front buttons on the right.
+constexpr freeink::ui::Orientation kOrientation = freeink::ui::Orientation::LandscapeCounterClockwise;
 
-using freeink::ui::Orientation;
 using inkdeck::views::Hints;
 using inkdeck::views::MenuItem;
 
@@ -103,10 +102,6 @@ uint16_t batteryPercent() {
   static uint16_t last = 0;
   battery.readPercentageChecked(last);
   return last;
-}
-
-void setOrientation(const Orientation orientation) {
-  if (target->deviceContext().orientation != orientation) target->setOrientation(orientation);
 }
 
 inkdeck::views::Screen screenSize() {
@@ -209,7 +204,6 @@ void showNoSdCard();
   if (page == Page::Editor && editor.dirty()) saveNote();
   if (BleHid.isRunning()) BleHid.end(1000);
 
-  setOrientation(Orientation::Portrait);
   display.clearScreen(0xFF);
   inkdeck::views::drawSleep(*target, screenSize());
   display.displayBuffer(EInkDisplay::HALF_REFRESH);
@@ -225,14 +219,12 @@ void openNotes() {
   bleStart();
   noteNames = notes::list();
   if (notesSelected > noteNames.size()) notesSelected = noteNames.size();
-  setOrientation(kWriterOrientation);
   go(Page::Notes);
 }
 
 void startEditor() {
   uint16_t cols = 0;
   uint16_t rows = 0;
-  setOrientation(kWriterOrientation);
   inkdeck::views::editorGeometry(screenSize(), cols, rows);
   editor.setGeometry(cols, rows);
   editor.reset();
@@ -429,14 +421,12 @@ void openSwitchOs() {
   boot_switch::PassiveSlotInfo info = {};
   slotUsable = boot_switch::peekPassiveSlot(info);
   if (slotUsable) boot_switch::describeSlot(info, slotDescription, sizeof(slotDescription));
-  setOrientation(Orientation::Portrait);
   go(Page::SwitchOs);
 }
 
 void switchOs() {
   if (!slotUsable) return;
   if (BleHid.isRunning()) BleHid.end(1000);
-  setOrientation(Orientation::Portrait);
   display.clearScreen(0xFF);
   inkdeck::views::drawMessage(*target, screenSize(), "Switching...", "Starting CrossPoint.", Hints{{"", "", "", ""}});
   display.displayBuffer(EInkDisplay::HALF_REFRESH);
@@ -455,8 +445,6 @@ void switchOs() {
 
 void render() {
   using namespace inkdeck::views;
-  const bool writer = page == Page::Notes || page == Page::Editor;
-  setOrientation(writer ? kWriterOrientation : Orientation::Portrait);
   display.clearScreen(0xFF);
   const inkdeck::views::Screen size = screenSize();
 
@@ -482,7 +470,7 @@ void render() {
                                 {"CrossPoint", "Switch to the reader"}};
       char status[32];
       snprintf(status, sizeof(status), "Battery %u%%", batteryPercent());
-      drawMenu(*target, size, "InkDeck", status, items, 4, homeSelected, Hints{{"", "Open", "Up", "Down"}});
+      drawMenu(*target, size, "InkDeck", status, items, 4, homeSelected, Hints{{"", "Open", "Down", "Up"}});
       break;
     }
     case Page::Timer:
@@ -529,7 +517,7 @@ void render() {
         snprintf(status, sizeof(status), "No keyboard connected");
       }
       drawMenu(*target, size, "Keyboard", status, items.data(), items.size(), keyboardSelected,
-               Hints{{"Back", "Select", "Up", "Down"}});
+               Hints{{"Back", "Select", "Down", "Up"}});
       break;
     }
     case Page::SwitchOs: {
@@ -563,7 +551,9 @@ void render() {
 // ---------------------------------------------------------------------------
 // Input
 
-// List navigation shared by the menus: Up/Left back, Down/Right forward.
+// List navigation shared by the menus. In landscape the front buttons stand in
+// a column on the right, Right on top: Right and side Up go back, Left and
+// side Down go forward.
 void moveSelection(size_t& selected, const size_t count, const int delta) {
   if (count == 0 || delta == 0) return;
   if (delta < 0) selected = selected == 0 ? count - 1 : selected - 1;
@@ -572,8 +562,8 @@ void moveSelection(size_t& selected, const size_t count, const int delta) {
 }
 
 int navDelta() {
-  if (input.wasPressed(InputManager::BTN_UP) || input.wasPressed(InputManager::BTN_LEFT)) return -1;
-  if (input.wasPressed(InputManager::BTN_DOWN) || input.wasPressed(InputManager::BTN_RIGHT)) return 1;
+  if (input.wasPressed(InputManager::BTN_UP) || input.wasPressed(InputManager::BTN_RIGHT)) return -1;
+  if (input.wasPressed(InputManager::BTN_DOWN) || input.wasPressed(InputManager::BTN_LEFT)) return 1;
   return 0;
 }
 
@@ -713,7 +703,6 @@ void tickTimer() {
 void showNoSdCard() {
   ESP_LOGE(TAG, "SD card failed");
   page = Page::Home;  // not rendered: the loop only waits for Power without a card
-  setOrientation(Orientation::Portrait);
   display.clearScreen(0xFF);
   inkdeck::views::drawMessage(*target, screenSize(), "No SD card",
                               "Insert a FAT32 card, then press Power twice. Notes are kept in /InkDeck on the "
@@ -781,7 +770,7 @@ void setup() {
   display.begin();
   static freeink::ui::DisplayTarget targetInstance(display.getFrameBuffer(), display.getDisplayWidth(),
                                                    display.getDisplayHeight(), display.getDisplayWidthBytes(),
-                                                   Orientation::Portrait);
+                                                   kOrientation);
   target = &targetInstance;
   inkdeck::views::installFonts(*target);
 

@@ -109,6 +109,10 @@ inline freeink::ui::BitmapRef listIconFor(const UIIcon icon, const int size = 24
         return freeink::ui::bitmapFromIcon(icon_bookmark_32);
       case UIIcon::Blocks:
         return freeink::ui::bitmapFromIcon(icon_blocks_32);
+      case UIIcon::Todo:
+        return freeink::ui::bitmapFromIcon(icon_list_todo_32);
+      case UIIcon::Calendar:
+        return freeink::ui::bitmapFromIcon(icon_calendar_32);
       default:
         return {};
     }
@@ -138,6 +142,10 @@ inline freeink::ui::BitmapRef listIconFor(const UIIcon icon, const int size = 24
       return freeink::ui::bitmapFromIcon(icon_bookmark_24);
     case UIIcon::Blocks:
       return freeink::ui::bitmapFromIcon(icon_blocks_24);
+    case UIIcon::Todo:
+      return freeink::ui::bitmapFromIcon(icon_list_todo_24);
+    case UIIcon::Calendar:
+      return freeink::ui::bitmapFromIcon(icon_calendar_24);
     default:
       return {};
   }

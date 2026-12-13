@@ -32,7 +32,7 @@ struct Screen {
   int16_t height;
 };
 
-// Labels for the four front buttons, left to right (portrait screens only).
+// Labels for the four front buttons: Back, Confirm, Left, Right (bottom to top).
 struct Hints {
   const char* labels[4];
 };
@@ -52,10 +52,10 @@ void drawMessage(DrawTarget& t, Screen s, const char* title, const char* body, c
 void drawTimer(DrawTarget& t, Screen s, const Timer& timer, uint32_t nowMs);
 void drawTimerFinished(DrawTarget& t, Screen s, const Timer& timer);
 
-// The Writer's note list (landscape). Row 0 is "New note".
+// The Writer's note list. Row 0 is "New note".
 void drawNoteList(DrawTarget& t, Screen s, const char* const* names, size_t count, size_t selected, const char* footer);
 
-// The editor page (landscape). `status`, when set, replaces the stats line.
+// The editor page. `status`, when set, replaces the stats line.
 struct EditorChrome {
   const char* fileName;
   const char* status;

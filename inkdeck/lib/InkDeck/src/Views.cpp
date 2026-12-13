@@ -28,7 +28,9 @@ using freeink::ui::TextStyle;
 namespace {
 
 constexpr int16_t kMargin = 32;
-constexpr int16_t kHintHeight = 40;
+// The button hints stand in a column at the right edge, over the front buttons.
+constexpr int16_t kHintWidth = 88;
+constexpr int16_t kHintLength = 106;
 // The editor's type: 12 px cells (IBM Plex Mono at 20 px) on a 32 px line.
 constexpr int16_t kCell = 12;
 constexpr int16_t kLine = 32;
@@ -49,25 +51,29 @@ void label(DrawTarget& t, const int16_t x, const int16_t y, const int16_t w, con
   t.text(Rect{x, y, w, t.lineHeight(st.font)}, text, st);
 }
 
+// Width left of the hint column, less the margins.
+int16_t contentWidth(const Screen s) { return static_cast<int16_t>(s.width - kHintWidth - 2 * kMargin); }
+
 void drawHints(DrawTarget& t, const Screen s, const Hints& hints) {
-  // Over the X4's four front buttons (the X3 panel is wider).
+  // CrossPoint's portrait hint positions (BaseTheme::drawButtonHints), turned
+  // so the first button is at the bottom. The X3 panel is taller.
   static constexpr int16_t narrow[] = {25, 130, 245, 350};
   static constexpr int16_t wide[] = {38, 154, 268, 384};
-  const int16_t* xs = s.width >= 528 ? wide : narrow;
-  constexpr int16_t width = 106;
-  const int16_t y = static_cast<int16_t>(s.height - kHintHeight);
+  const int16_t* offsets = s.height >= 528 ? wide : narrow;
+  const int16_t x = static_cast<int16_t>(s.width - kHintWidth);
   for (int i = 0; i < 4; ++i) {
     const char* text = hints.labels[i];
     if (text == nullptr || text[0] == '\0') continue;
-    const Rect box{xs[i], y, width, kHintHeight};
+    const Rect box{x, static_cast<int16_t>(s.height - offsets[i] - kHintLength), kHintWidth, kHintLength};
     t.stroke(box, Paint::solid(Color::Black), 1);
-    t.text(Rect{box.x, static_cast<int16_t>(y + (kHintHeight - t.lineHeight(Small)) / 2), width, t.lineHeight(Small)},
-           text, style(Small, Color::Black, TextAlign::Center));
+    t.text(
+        Rect{x, static_cast<int16_t>(box.y + (kHintLength - t.lineHeight(Small)) / 2), kHintWidth, t.lineHeight(Small)},
+        text, style(Small, Color::Black, TextAlign::Center));
   }
 }
 
 void drawTitle(DrawTarget& t, const Screen s, const char* title) {
-  label(t, kMargin, 40, static_cast<int16_t>(s.width - 2 * kMargin), title, style(Title));
+  label(t, kMargin, 24, contentWidth(s), title, style(Title));
 }
 
 }  // namespace
@@ -86,13 +92,13 @@ void drawMenu(DrawTarget& t, const Screen s, const char* title, const char* stat
               const size_t count, const size_t selected, const Hints& hints) {
   drawTitle(t, s, title);
   if (status != nullptr && status[0] != '\0') {
-    label(t, kMargin, 96, static_cast<int16_t>(s.width - 2 * kMargin), status, style(Small));
+    label(t, kMargin, 72, contentWidth(s), status, style(Small));
   }
 
-  constexpr int16_t top = 150;
+  constexpr int16_t top = 108;
   constexpr int16_t itemHeight = 88;
-  const int16_t width = static_cast<int16_t>(s.width - 2 * kMargin);
-  const size_t visible = static_cast<size_t>((s.height - top - kHintHeight - 16) / itemHeight);
+  const int16_t width = contentWidth(s);
+  const size_t visible = static_cast<size_t>((s.height - top) / itemHeight);
   const size_t first = visible > 0 && selected >= visible ? selected - visible + 1 : 0;
 
   for (size_t i = first; i < count && i < first + visible; ++i) {
@@ -116,10 +122,12 @@ void drawMessage(DrawTarget& t, const Screen s, const char* title, const char* b
   drawTitle(t, s, title);
   TextStyle st = style(Body);
   st.maxLines = 12;
-  const int16_t top = 130;
-  t.text(Rect{kMargin, top, static_cast<int16_t>(s.width - 2 * kMargin),
-              static_cast<int16_t>(s.height - top - kHintHeight - 24)},
-         body, st);
+  const int16_t top = 96;
+  // The target centers text in its rect: size the rect to the text to keep it at the top.
+  const int16_t width = contentWidth(s);
+  const freeink::ui::Size size = freeink::ui::measureWrappedText(t, body, st, width);
+  const int16_t height = size.height < s.height - top - 24 ? size.height : static_cast<int16_t>(s.height - top - 24);
+  t.text(Rect{kMargin, top, width, height}, body, st);
   drawHints(t, s, hints);
 }
 
@@ -127,7 +135,8 @@ void drawTimer(DrawTarget& t, const Screen s, const Timer& timer, const uint32_t
   const bool countdown = timer.mode() == Timer::Mode::Countdown;
 
   // Mode tabs: the active one is underlined.
-  const int16_t tabY = 40;
+  const int16_t tabY = 24;
+  const int16_t width = static_cast<int16_t>(s.width - kHintWidth);
   const char* names[2] = {"Timer", "Stopwatch"};
   int16_t x = kMargin;
   for (int i = 0; i < 2; ++i) {
@@ -144,8 +153,8 @@ void drawTimer(DrawTarget& t, const Screen s, const Timer& timer, const uint32_t
   char digits[12];
   timer.format(nowMs, digits, sizeof(digits));
   const int16_t digitsHeight = t.lineHeight(Digits);
-  const int16_t digitsY = static_cast<int16_t>((s.height - digitsHeight) / 2 - 40);
-  label(t, 0, digitsY, s.width, digits, style(Digits, Color::Black, TextAlign::Center));
+  const int16_t digitsY = static_cast<int16_t>((s.height - digitsHeight) / 2 - 8);
+  label(t, 0, digitsY, width, digits, style(Digits, Color::Black, TextAlign::Center));
 
   const char* state = "";
   switch (timer.state()) {
@@ -156,34 +165,38 @@ void drawTimer(DrawTarget& t, const Screen s, const Timer& timer, const uint32_t
       state = "Paused";
       break;
     case Timer::State::Idle:
-      state = countdown ? "Left / Right sets the minutes" : "";
+      state = countdown ? "- / + set the minutes" : "";
       break;
     case Timer::State::Finished:
       break;
   }
-  label(t, 0, static_cast<int16_t>(digitsY + digitsHeight + 8), s.width, state,
+  label(t, 0, static_cast<int16_t>(digitsY + digitsHeight + 8), width, state,
         style(Small, Color::Black, TextAlign::Center));
 
   const bool idle = timer.state() == Timer::State::Idle;
   const bool running = timer.state() == Timer::State::Running;
   if (idle) {
-    label(t, 0, static_cast<int16_t>(s.height - kHintHeight - 40), s.width, "Up / Down: timer or stopwatch",
+    label(t, 0, static_cast<int16_t>(s.height - 44), width, "Side buttons: timer or stopwatch",
           style(Small, Color::Black, TextAlign::Center));
   }
-  const Hints hints{{idle ? "Home" : "Reset", running ? "Pause" : (idle ? "Start" : "Resume"),
-                     idle && countdown ? "-1" : "", idle && countdown ? "+1" : ""}};
+  // The labels show the step Timer::stepMinutes takes from here, none at the limits.
+  const uint32_t minutes = timer.minutes();
+  const bool setting = idle && countdown;
+  const char* down = !setting || minutes <= Timer::kMinMinutes ? "" : (minutes <= 10 ? "-1" : "-5");
+  const char* up = !setting || minutes >= Timer::kMaxMinutes ? "" : (minutes < 10 ? "+1" : "+5");
+  const Hints hints{{idle ? "Home" : "Reset", running ? "Pause" : (idle ? "Start" : "Resume"), down, up}};
   drawHints(t, s, hints);
 }
 
 void drawTimerFinished(DrawTarget& t, const Screen s, const Timer& timer) {
   t.fill(Rect{0, 0, s.width, s.height}, Paint::solid(Color::Black));
-  const int16_t y = static_cast<int16_t>(s.height / 2 - 120);
+  const int16_t y = static_cast<int16_t>(s.height / 2 - 70);
   label(t, 0, y, s.width, "Time's up", style(Title, Color::White, TextAlign::Center));
   char text[32];
   snprintf(text, sizeof(text), "%lu minute%s", static_cast<unsigned long>(timer.minutes()),
            timer.minutes() == 1 ? "" : "s");
   label(t, 0, static_cast<int16_t>(y + 60), s.width, text, style(Body, Color::White, TextAlign::Center));
-  label(t, 0, static_cast<int16_t>(s.height - kHintHeight - 60), s.width, "Press any button",
+  label(t, 0, static_cast<int16_t>(s.height - 60), s.width, "Press any button",
         style(Small, Color::White, TextAlign::Center));
 }
 

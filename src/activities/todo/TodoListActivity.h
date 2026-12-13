@@ -5,8 +5,9 @@
 #include "activities/UiListActivity.h"
 #include "todo/TodoBleSync.h"
 
-// The to-do list: the first row syncs with the phone app over BLE, the others are the items,
-// checked off with Confirm or a tap. Items are added, edited and removed in the app.
+// The to-do list, checked off with Confirm or a tap. A short power click syncs it with the phone
+// app over BLE; the sync status is a heading above the first item. Items are added, edited and
+// removed in the app.
 class TodoListActivity final : public UiListActivity {
  public:
   TodoListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
@@ -22,6 +23,7 @@ class TodoListActivity final : public UiListActivity {
   int listCount() const override { return static_cast<int>(rowItems.size()); }
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
+  bool handleCustomInput() override;
   void onBackButton() override;
   const char* headerTitle() const override;
 
@@ -31,7 +33,7 @@ class TodoListActivity final : public UiListActivity {
   bool takeSyncResult();
   const char* syncStatusText() const;
 
-  // Row 0 is the sync row; row i is item i - 1. Labels point into TODO_STORE items.
+  // Row i is item i. Labels point into TODO_STORE items.
   std::vector<freeink::ui::ListItem> rowItems;
   todosync::State shownState = todosync::State::Idle;
   // A sync started here is still running or not yet shown.
