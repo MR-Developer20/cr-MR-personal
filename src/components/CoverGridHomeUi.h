@@ -10,6 +10,7 @@
 #include "components/bars/tab-bar.h"
 #include "components/media/book-card.h"
 #include "components/media/cover-grid.h"
+#include "components/themes/BaseTheme.h"
 
 class CoverGridHomeUi final : public UiAppHost {
  public:
@@ -18,11 +19,11 @@ class CoverGridHomeUi final : public UiAppHost {
   static constexpr int GRID_ROWS = 2;
   static constexpr int MAX_BOOKS = 1 + GRID_COLUMNS * GRID_ROWS;
   static_assert(MAX_BOOKS <= HomeCoverCache::MAX_COVERS);
-  // What the third tab opens; NONE hides it.
-  enum class SlotTab : uint8_t { NONE, PLUGINS, OPDS };
+  static constexpr int MAX_TABS = 7;
 
   explicit CoverGridHomeUi(GfxRenderer& renderer);
-  void begin(const std::vector<RecentBook>& books, SlotTab slotTab, bool hasContinueReading);
+  // tabIcons: the Home menu entries in order, one tab each (at most MAX_TABS).
+  void begin(const std::vector<RecentBook>& books, const UIIcon* tabIcons, int tabCount, bool hasContinueReading);
   void refreshCoverPaths();
   void setSelection(int selection) { selected = selection; }
   int selectedAction(const MappedInputManager& input);
@@ -55,7 +56,8 @@ class CoverGridHomeUi final : public UiAppHost {
   int selected = 0;
   int pending = -1;
   int progress = -1;
-  SlotTab slotTab = SlotTab::NONE;
+  std::array<UIIcon, MAX_TABS> tabIcons{};
+  int tabCount = 0;
   bool hasContinueReading = false;
   char progressText[12]{};
   // Component styles and interaction tables stay off the render task's stack.
@@ -63,5 +65,5 @@ class CoverGridHomeUi final : public UiAppHost {
   freeink::ui::CoverGridProps grid;
   freeink::ui::Rect gridBounds{};
   freeink::ui::TabBarProps tabs;
-  std::array<freeink::ui::TabItem, 7> tabItems;
+  std::array<freeink::ui::TabItem, MAX_TABS> tabItems;
 };

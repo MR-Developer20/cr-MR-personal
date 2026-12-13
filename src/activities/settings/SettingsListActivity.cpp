@@ -6,6 +6,7 @@
 
 #include <algorithm>
 
+#include "HomeScreenSettingsActivity.h"
 #include "MappedInputManager.h"
 #include "SettingsActivity.h"
 #include "components/UITheme.h"
@@ -17,7 +18,8 @@ namespace {
 constexpr int16_t ICON_SIZE = 32;
 // Row icons, indexed by SettingsSection.
 constexpr const freeink::Icon* SECTION_ICONS[SETTINGS_SECTION_COUNT] = {
-    &icon_settings_32, &icon_smartphone_32, &icon_book_open_32, &icon_pointer_32, &icon_library_32, &icon_wifi_32,
+    &icon_settings_32, &icon_smartphone_32, &icon_blocks_32, &icon_book_open_32,
+    &icon_pointer_32,  &icon_library_32,    &icon_wifi_32,
 };
 }  // namespace
 
@@ -87,9 +89,15 @@ void SettingsListActivity::activateIndex(const int index) {
 
 void SettingsListActivity::openSection(const SettingsSection section) {
   nav.selected = static_cast<int>(section);
-  auto activity = makeUniqueNoThrow<SettingsActivity>(renderer, mappedInput, section);
+  // Home Screen is its own editor, not a list of shared settings.
+  std::unique_ptr<Activity> activity;
+  if (section == SettingsSection::HomeScreen) {
+    activity = makeUniqueNoThrow<HomeScreenSettingsActivity>(renderer, mappedInput);
+  } else {
+    activity = makeUniqueNoThrow<SettingsActivity>(renderer, mappedInput, section);
+  }
   if (!activity) {
-    LOG_ERR("SETTINGS", "OOM: SettingsActivity");
+    LOG_ERR("SETTINGS", "OOM: settings section %d", static_cast<int>(section));
     return;
   }
   startActivityForResult(std::move(activity), [this](const ActivityResult&) {

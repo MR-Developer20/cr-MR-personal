@@ -131,6 +131,15 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   if (keyboardLayouts != 0) {
     doc["keyboardLayouts"] = keyboardLayouts;
   }
+  // Not in SettingsList (an array and a mask); omitted while at the defaults.
+  if (!home_menu::isDefaultOrder(homeMenuOrder)) {
+    char order[home_menu::COUNT + 1];
+    home_menu::formatOrder(homeMenuOrder, order);
+    doc["homeMenuOrder"] = static_cast<const char*>(order);  // copied, not linked
+  }
+  if (homeMenuHidden != 0) {
+    doc["homeMenuHidden"] = homeMenuHidden;
+  }
 
   bleturner::writeJson(ble, doc);
 }
@@ -322,6 +331,9 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   if (doc["keyboardLayouts"].is<uint16_t>()) {
     keyboardLayouts = doc["keyboardLayouts"].as<uint16_t>();
   }
+
+  home_menu::parseOrder(doc["homeMenuOrder"] | "", homeMenuOrder);
+  homeMenuHidden = home_menu::sanitizeHidden(doc["homeMenuHidden"] | static_cast<uint8_t>(0));
 
   if (!bleturner::readJson(ble, doc)) {
     needsResave = true;
