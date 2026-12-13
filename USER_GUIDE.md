@@ -38,6 +38,7 @@ Welcome to the **CrossPoint** firmware. This guide outlines the hardware control
       - [Custom images](#custom-images)
     - [3.8 Custom Fonts (SD Card)](#38-custom-fonts-sd-card)
     - [3.9 To-do List](#39-to-do-list)
+    - [3.10 Today](#310-today)
   - [4. Reading Mode](#4-reading-mode)
     - [Page Turning](#page-turning)
     - [Chapter Navigation](#chapter-navigation)
@@ -110,7 +111,7 @@ Upon turning the device on for the first time, you will be placed on the **[Home
 
 ### 3.1 Home Screen
 
-The Home screen is the main entry point to the firmware. From here you can navigate to **[Reading Mode](#4-reading-mode)** with the most recently read book, **[Browse Files](#33-browse-files-screen)**, the **[Library](#34-library-screen)**, **[File Transfer](#35-file-transfer-screen)**, **[To-do](#39-to-do-list)**, or **[Settings](#36-settings)**.
+The Home screen is the main entry point to the firmware. From here you can navigate to **[Reading Mode](#4-reading-mode)** with the most recently read book, **[Browse Files](#33-browse-files-screen)**, the **[Library](#34-library-screen)**, **[File Transfer](#35-file-transfer-screen)**, **[To-do](#39-to-do-list)**, **[Today](#310-today)**, or **[Settings](#36-settings)**.
 
 When saved reading progress is available, Lyra shows the percentage and a progress bar below the book title and author.
 
@@ -376,7 +377,7 @@ Side buttons, and Taps and gestures where supported by the device. See the
 
 - **Refresh Library** (**Settings → Library**): Rescan the SD card for books while preserving the arrival history of books already in the index.
 
-- **Check for updates**: Check for Crosspoint firmware updates over Wi-Fi. Firmware can also be updated without a USB connection by placing a `firmware.bin` file on the SD card. Neither option is available on the BOOX Picco, which is updated over USB.
+- **Check for updates**: Check for Crosspoint firmware updates over Wi-Fi. Firmware can also be updated without a USB connection by placing a `firmware.bin` file on the SD card. Neither option is available on the BOOX Picco, which is updated over USB. Before you confirm, the update screen shows **Installs to:** with the slot that will be written and what it holds now (for example `app1: 1.2.3` or `app1 (empty)`). Updates always go to the inactive slot, so they replace any other OS installed there.
 
 - **Plugins** (**Settings → Connectivity**): Enable or disable SD-card plugins. Clean installs start disabled; upgrades with existing plugins are kept enabled automatically. Disabling plugins leaves all plugin files on the SD card but stops plugin discovery and execution until they are enabled again.
   - Enabling plugins immediately adds **Plugins** to the Home screen, even when no plugins are installed yet. Sideloaded SD-card plugins work without Plugin Hub.
@@ -665,6 +666,15 @@ See [docs/sd-card-fonts.md](./docs/sd-card-fonts.md) for full installation detai
 **To-do** shows a checklist kept on the SD card. Press **Confirm** on an item to check or uncheck it. Long items wrap onto a second line and end in "…" if they are longer still.
 
 Items are added, renamed, deleted and ordered in a phone app that implements the [to-do sync protocol](./docs/todo-ble-sync.md); none is included with the firmware. Open the app on your phone, then choose **Sync with phone**. The device sends your checkmarks to the app, then replaces its list with the app's list. It keeps the first 50 items and cuts long item text. If it says Bluetooth is busy, wait a moment and try again.
+
+### 3.10 Today
+
+**Today** has two rows: **Daily text** and **Midweek meeting**. Choose one to read today's entry. Use the page buttons to turn pages and **Back** to return.
+
+- Copy the publications to the SD card, in the root or in a folder directly under it. Daily texts are found by names like `es27_E.jwpub` (`es` and a two-digit year). Meeting workbooks are found by names like `mwb_E_202701.jwpub`. You can keep several years or issues; the date in the name is used to skip files that cannot cover today.
+- The date comes from the device clock and the timezone in **Settings**. If the clock has never been set, the row says so: connect to Wi-Fi to set it. The entry starts with its date, so a wrong clock is easy to spot.
+- When no file covers today yet, the next entry is shown, with a note at the top.
+- The first time a file is used, it takes a few seconds: its database (about 2 MB for a year of daily texts) is copied to the cache and kept there for later days.
 
 ## 4. Reading Mode
 

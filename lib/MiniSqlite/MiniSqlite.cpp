@@ -681,3 +681,60 @@ std::unique_ptr<uint8_t[]> MiniSqlite::Cursor::getColumnBytes(int col, size_t* s
   }
   return buf;
 }
+
+bool MiniSqlite::Cursor::openColumn(int col, ColumnReader& out) const {
+  out = ColumnReader{};
+  if (col < 0 || col >= numCols_ || serialCode_[col] < 12) {
+    return false;  // NULL / int / float / reserved — not a byte payload
+  }
+  out.cur_ = this;
+  out.start_ = colOffset_[col];
+  out.size_ = colSize_[col];
+  out.ovPage_ = cur_.firstOverflow;
+  out.ovStart_ = cur_.localLen;
+  out.ok_ = true;
+  return true;
+}
+
+size_t MiniSqlite::Cursor::ColumnReader::read(uint8_t* dest, size_t len) {
+  MiniSqlite* db = ok_ ? cur_->db_ : nullptr;
+  size_t done = 0;
+  while (db && done < len && pos_ < size_) {
+    const uint64_t logical = static_cast<uint64_t>(start_) + pos_;
+    const uint32_t want = static_cast<uint32_t>(std::min<uint64_t>(len - done, size_ - pos_));
+    const CellPayload& cell = cur_->cur_;
+    uint32_t chunk;
+    uint64_t at;
+    if (logical < cell.localLen) {
+      chunk = static_cast<uint32_t>(std::min<uint64_t>(want, cell.localLen - logical));
+      at = db->pageBaseOf(cell.page) + cell.payloadStart + logical;
+    } else {
+      // Each overflow page is a 4-byte next-page pointer, then (usableSize - 4) content bytes.
+      // parseCurrentCell() bounded the payload by the file, so this walk is bounded too.
+      const uint32_t ovContent = db->usableSize_ - 4;
+      while (ovPage_ != 0 && ovPage_ <= db->pageCount_ && logical >= ovStart_ + ovContent) {
+        uint32_t next;
+        if (!db->readU32BE(db->pageBaseOf(ovPage_), next)) {
+          ovPage_ = 0;
+          break;
+        }
+        ovPage_ = next;
+        ovStart_ += ovContent;
+      }
+      if (ovPage_ == 0 || ovPage_ > db->pageCount_) {
+        ok_ = false;
+        return 0;
+      }
+      const uint32_t inPage = static_cast<uint32_t>(logical - ovStart_);
+      chunk = std::min(want, ovContent - inPage);
+      at = db->pageBaseOf(ovPage_) + 4 + inPage;
+    }
+    if (!db->readAt(at, dest + done, chunk)) {
+      ok_ = false;
+      return 0;
+    }
+    done += chunk;
+    pos_ += chunk;
+  }
+  return done;
+}

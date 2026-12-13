@@ -64,6 +64,11 @@ Result validateImageFile(const char* sdPath, size_t partitionSize);
 
 const char* resultName(Result r);
 
+// One-line description of the slot the next update will write (the passive
+// slot), e.g. "app1: 1.2.3", or "app1 (<emptyLabel>)" when it holds no app
+// image. Writes "" when there is no passive slot.
+void describeUpdateTarget(char* out, size_t outLen, const char* emptyLabel);
+
 // Returns the chip_id (esp_image_header_t offset 12) of the currently-running
 // image, or 0xFFFF if it cannot be read. Because the running slot booted
 // successfully, its chip_id is authoritative for the current CPU, so a

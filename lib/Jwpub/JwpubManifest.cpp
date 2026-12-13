@@ -19,6 +19,7 @@ bool JwpubManifest::parse(const char* json) {
   pubFilter["symbol"] = true;
   pubFilter["year"] = true;
   pubFilter["issueTagNumber"] = true;
+  pubFilter["issueId"] = true;
   pubFilter["language"] = true;
 
   JsonDocument doc;
@@ -40,8 +41,12 @@ bool JwpubManifest::parse(const char* json) {
   title = pub["title"].as<std::string>();
   symbol = pub["symbol"].as<std::string>();
   year = pub["year"].as<int>();
-  issueTagNumber = pub["issueTagNumber"] | 0;  // absent -> 0
-  mepsLanguageIndex = pub["language"] | -1;    // absent -> -1 (invalid)
+  // Dated issues (e.g. mwb_E_202701) carry the tag as issueId (20270100); 0 when undated.
+  issueTagNumber = pub["issueTagNumber"] | 0;
+  if (issueTagNumber == 0) {
+    issueTagNumber = pub["issueId"] | 0;
+  }
+  mepsLanguageIndex = pub["language"] | -1;  // absent -> -1 (invalid)
 
   LOG_DBG("JWMANIFEST", "symbol=%s year=%d issue=%d lang=%d fmt=%s", symbol.c_str(), year, issueTagNumber,
           mepsLanguageIndex, contentFormat.c_str());

@@ -20,7 +20,8 @@ struct PassiveSlotInfo {
 
 // Fills `out` with info about the passive (non-running) OTA app slot.
 // Returns false when there is no passive slot or it does not hold a
-// plausible app image (blank/corrupt). Never runs esp_image_verify — that
+// plausible app image (blank/corrupt). `out.label` is still filled when the
+// slot exists but holds no image. Never runs esp_image_verify — that
 // rejects X4-patched images (see OtaBootSwitch.h).
 bool peekPassiveSlot(PassiveSlotInfo& out);
 
