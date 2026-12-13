@@ -81,9 +81,9 @@ void HomeActivity::buildMenuEntries() {
 }
 
 int HomeActivity::menuItemToIndex(const HomeMenuItem item) const {
-  for (int i = 0; i < menuEntryCount; ++i) {
-    if (menuEntries[i] == item) return i;
-  }
+  const auto end = menuEntries.begin() + menuEntryCount;
+  const auto found = std::find(menuEntries.begin(), end, item);
+  if (found != end) return static_cast<int>(found - menuEntries.begin());
   // File Transfer also opens the OPDS browser, so it returns there without its slot.
   if (item == HomeMenuItem::OPDS_BROWSER) return menuItemToIndex(HomeMenuItem::FILE_TRANSFER);
   return 0;
