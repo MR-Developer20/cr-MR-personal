@@ -621,6 +621,8 @@ STR_SWITCH_OS_NO_TARGET: "No other OS installed"
 STR_SWITCH_OS_SWITCHING: "Switching OS..."
 STR_SWITCH_OS_FAILED: "Boot switch failed"
 STR_OVERWRITE_OTHER_OS_PROMPT: "Overwrite other OS?"
+STR_INSTALLS_TO: "Installs to: "
+STR_EMPTY_SLOT: "empty"
 
 STR_HOME_SHORTCUT: "Home"
 STR_HOME_BUTTON: "Home Button Gestures"

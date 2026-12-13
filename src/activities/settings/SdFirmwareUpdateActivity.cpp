@@ -119,12 +119,19 @@ void SdFirmwareUpdateActivity::promptConfirmation() {
     RenderLock lock(*this);
     state = State::CONFIRMING;
   }
-  // Show "Update firmware?" with the file path as the body line.
+  // Show "Update firmware?" with the file name and the slot it will replace.
   std::string heading = tr(STR_FIRMWARE_UPDATE_PROMPT);
   // Use the basename only to keep the body short.
   std::string body = firmwarePath;
   const auto pos = body.find_last_of('/');
   if (pos != std::string::npos) body = body.substr(pos + 1);
+  char target[64];
+  firmware_flash::describeUpdateTarget(target, sizeof(target), tr(STR_EMPTY_SLOT));
+  if (target[0] != '\0') {
+    body += " - ";
+    body += tr(STR_INSTALLS_TO);
+    body += target;
+  }
 
   startActivityForResult(std::make_unique<ConfirmationActivity>(renderer, mappedInput, heading, body),
                          [this](const ActivityResult& result) { onConfirmationResult(result); });
