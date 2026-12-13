@@ -54,34 +54,46 @@ bool JwpubCrypto::deriveKeyIv(int mepsLanguageIndex, const std::string& symbol, 
 }
 
 bool JwpubCrypto::decryptInPlace(const uint8_t keyIv[KEY_IV_SIZE], uint8_t* data, size_t len, size_t* outLen) {
-  if (len == 0 || (len % 16) != 0) {
-    LOG_ERR("JWCRYPTO", "bad ciphertext length: %zu", len);
-    return false;
-  }
+  CbcDecryptor dec;
+  return dec.begin(keyIv) && dec.update(data, len, /*last=*/true, outLen);
+}
 
-  mbedtls_aes_context ctx;
-  mbedtls_aes_init(&ctx);
-  if (mbedtls_aes_setkey_dec(&ctx, keyIv, 128) != 0) {
-    mbedtls_aes_free(&ctx);
+JwpubCrypto::CbcDecryptor::CbcDecryptor() { mbedtls_aes_init(&ctx_); }
+
+JwpubCrypto::CbcDecryptor::~CbcDecryptor() { mbedtls_aes_free(&ctx_); }
+
+bool JwpubCrypto::CbcDecryptor::begin(const uint8_t keyIv[KEY_IV_SIZE]) {
+  ready_ = mbedtls_aes_setkey_dec(&ctx_, keyIv, 128) == 0;
+  if (!ready_) {
     LOG_ERR("JWCRYPTO", "aes setkey failed");
     return false;
   }
+  // mbedtls advances this IV as it runs, which chains the pieces; keyIv stays intact.
+  memcpy(iv_, keyIv + KEY_SIZE, IV_SIZE);
+  return true;
+}
 
-  // mbedtls rewrites the IV buffer as it runs, so decrypt from a copy and leave keyIv intact.
-  uint8_t iv[IV_SIZE];
-  memcpy(iv, keyIv + KEY_SIZE, IV_SIZE);
-
-  const int rc = mbedtls_aes_crypt_cbc(&ctx, MBEDTLS_AES_DECRYPT, len, iv, data, data);
-  mbedtls_aes_free(&ctx);
-  if (rc != 0) {
-    LOG_ERR("JWCRYPTO", "aes cbc failed: %d", rc);
+bool JwpubCrypto::CbcDecryptor::update(uint8_t* data, size_t len, bool last, size_t* outLen) {
+  if (!ready_ || (len % 16) != 0 || (last && len == 0)) {
+    LOG_ERR("JWCRYPTO", "bad ciphertext length: %zu", len);
     return false;
+  }
+  if (len > 0) {
+    const int rc = mbedtls_aes_crypt_cbc(&ctx_, MBEDTLS_AES_DECRYPT, len, iv_, data, data);
+    if (rc != 0) {
+      LOG_ERR("JWCRYPTO", "aes cbc failed: %d", rc);
+      return false;
+    }
+  }
+  if (!last) {
+    *outLen = len;
+    return true;
   }
 
   // Strip PKCS#7 padding: the final byte is the pad length (1..16) and every padding byte
   // must equal it.
   const uint8_t pad = data[len - 1];
-  if (pad == 0 || pad > 16 || static_cast<size_t>(pad) > len) {
+  if (pad == 0 || pad > 16) {
     LOG_ERR("JWCRYPTO", "bad pkcs7 padding: %u", pad);
     return false;
   }
