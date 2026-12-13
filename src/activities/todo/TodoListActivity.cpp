@@ -14,6 +14,14 @@ namespace {
 // How long leaving the screen waits for a sync's radio to stop. ActivityManager already waits for
 // it before a screen change; this only covers sleep, which skips that wait.
 constexpr uint32_t STOP_TIMEOUT_MS = 5000;
+
+// Long items wrap onto a second line, which ends in an ellipsis. The checkbox is narrow, so the
+// text runs up to it instead of being balanced against it.
+void wrapItemLabels(fui::ListProps& props, const fui::TextStyle& body) {
+  props.labelText = body;
+  props.labelText.maxLines = 2;
+  props.balanceWrappedLabelWithValue = false;
+}
 }  // namespace
 
 TodoListActivity::TodoListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
@@ -172,6 +180,7 @@ void TodoListActivity::buildScreen(UiScreen& screen) {
   props.count = static_cast<uint16_t>(rowItems.size());
   props.action = ACTION_ROW;
   props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
+  wrapItemLabels(props, screen.theme().bodyText);
   syncListViewport(screen, props);
   screen.list(props);
 
