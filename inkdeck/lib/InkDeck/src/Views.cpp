@@ -1,0 +1,309 @@
+#include "Views.h"
+
+#include <FreeInkUIDisplayTarget.h>
+
+#include <cstdio>
+#include <cstring>
+
+#include "Editor.h"
+#include "Markdown.h"
+#include "TextLayout.h"
+#include "Timer.h"
+#include "fonts/InkDigits132Font.h"
+#include "fonts/InkText20Font.h"
+#include "fonts/InkTextBold20Font.h"
+#include "fonts/InkTitle34Font.h"
+#include "fonts/InkUi16Font.h"
+#include "fonts/InkUi22Font.h"
+
+namespace inkdeck {
+namespace views {
+
+using freeink::ui::Color;
+using freeink::ui::Paint;
+using freeink::ui::Rect;
+using freeink::ui::TextAlign;
+using freeink::ui::TextStyle;
+
+namespace {
+
+constexpr int16_t kMargin = 32;
+constexpr int16_t kHintHeight = 40;
+// The editor's type: 12 px cells (IBM Plex Mono at 20 px) on a 32 px line.
+constexpr int16_t kCell = 12;
+constexpr int16_t kLine = 32;
+constexpr uint16_t kMaxCols = 54;  // a comfortable measure for prose
+constexpr int16_t kEditorTop = 36;
+constexpr int16_t kEditorBottom = 44;
+
+TextStyle style(const freeink::ui::FontId font, const Color color = Color::Black,
+                const TextAlign align = TextAlign::Left) {
+  TextStyle st;
+  st.font = font;
+  st.color = color;
+  st.align = align;
+  return st;
+}
+
+void label(DrawTarget& t, const int16_t x, const int16_t y, const int16_t w, const char* text, const TextStyle& st) {
+  t.text(Rect{x, y, w, t.lineHeight(st.font)}, text, st);
+}
+
+void drawHints(DrawTarget& t, const Screen s, const Hints& hints) {
+  // Over the X4's four front buttons (the X3 panel is wider).
+  static constexpr int16_t narrow[] = {25, 130, 245, 350};
+  static constexpr int16_t wide[] = {38, 154, 268, 384};
+  const int16_t* xs = s.width >= 528 ? wide : narrow;
+  constexpr int16_t width = 106;
+  const int16_t y = static_cast<int16_t>(s.height - kHintHeight);
+  for (int i = 0; i < 4; ++i) {
+    const char* text = hints.labels[i];
+    if (text == nullptr || text[0] == '\0') continue;
+    const Rect box{xs[i], y, width, kHintHeight};
+    t.stroke(box, Paint::solid(Color::Black), 1);
+    t.text(Rect{box.x, static_cast<int16_t>(y + (kHintHeight - t.lineHeight(Small)) / 2), width, t.lineHeight(Small)},
+           text, style(Small, Color::Black, TextAlign::Center));
+  }
+}
+
+void drawTitle(DrawTarget& t, const Screen s, const char* title) {
+  label(t, kMargin, 40, static_cast<int16_t>(s.width - 2 * kMargin), title, style(Title));
+}
+
+}  // namespace
+
+void installFonts(freeink::ui::DisplayTarget& target) {
+  using namespace freeink::ui;
+  target.setFont(Small, kInkUi16Font);
+  target.setFont(Body, kInkUi22Font);
+  target.setFont(Title, kInkTitle34Font);
+  target.setFont(Text, kInkText20Font);
+  target.setFont(TextBold, kInkTextBold20Font);
+  target.setFont(Digits, kInkDigits132Font);
+}
+
+void drawMenu(DrawTarget& t, const Screen s, const char* title, const char* status, const MenuItem* items,
+              const size_t count, const size_t selected, const Hints& hints) {
+  drawTitle(t, s, title);
+  if (status != nullptr && status[0] != '\0') {
+    label(t, kMargin, 96, static_cast<int16_t>(s.width - 2 * kMargin), status, style(Small));
+  }
+
+  constexpr int16_t top = 150;
+  constexpr int16_t itemHeight = 88;
+  const int16_t width = static_cast<int16_t>(s.width - 2 * kMargin);
+  const size_t visible = static_cast<size_t>((s.height - top - kHintHeight - 16) / itemHeight);
+  const size_t first = visible > 0 && selected >= visible ? selected - visible + 1 : 0;
+
+  for (size_t i = first; i < count && i < first + visible; ++i) {
+    const int16_t y = static_cast<int16_t>(top + static_cast<int16_t>(i - first) * itemHeight);
+    const bool chosen = i == selected;
+    const Rect box{kMargin, y, width, static_cast<int16_t>(itemHeight - 12)};
+    if (chosen) t.fill(box, Paint::solid(Color::Black), 6);
+    const bool hasDetail = items[i].detail != nullptr && items[i].detail[0] != '\0';
+    const int16_t textY = static_cast<int16_t>(y + (hasDetail ? 8 : (box.height - t.lineHeight(Body)) / 2));
+    label(t, kMargin + 20, textY, static_cast<int16_t>(width - 40), items[i].title,
+          style(Body, chosen ? Color::White : Color::Black));
+    if (hasDetail) {
+      label(t, kMargin + 20, static_cast<int16_t>(textY + t.lineHeight(Body) + 4), static_cast<int16_t>(width - 40),
+            items[i].detail, style(Small, chosen ? Color::White : Color::Black));
+    }
+  }
+  drawHints(t, s, hints);
+}
+
+void drawMessage(DrawTarget& t, const Screen s, const char* title, const char* body, const Hints& hints) {
+  drawTitle(t, s, title);
+  TextStyle st = style(Body);
+  st.maxLines = 12;
+  const int16_t top = 130;
+  t.text(Rect{kMargin, top, static_cast<int16_t>(s.width - 2 * kMargin),
+              static_cast<int16_t>(s.height - top - kHintHeight - 24)},
+         body, st);
+  drawHints(t, s, hints);
+}
+
+void drawTimer(DrawTarget& t, const Screen s, const Timer& timer, const uint32_t nowMs) {
+  const bool countdown = timer.mode() == Timer::Mode::Countdown;
+
+  // Mode tabs: the active one is underlined.
+  const int16_t tabY = 40;
+  const char* names[2] = {"Timer", "Stopwatch"};
+  int16_t x = kMargin;
+  for (int i = 0; i < 2; ++i) {
+    const bool active = (i == 0) == countdown;
+    const int16_t w = t.measureText(Body, names[i], style(Body)).width;
+    label(t, x, tabY, static_cast<int16_t>(w + 4), names[i], style(Body, active ? Color::Black : Color::DarkGray));
+    if (active) {
+      const int16_t underline = static_cast<int16_t>(tabY + t.lineHeight(Body) + 4);
+      t.fill(Rect{x, underline, w, 3}, Paint::solid(Color::Black));
+    }
+    x = static_cast<int16_t>(x + w + 32);
+  }
+
+  char digits[12];
+  timer.format(nowMs, digits, sizeof(digits));
+  const int16_t digitsHeight = t.lineHeight(Digits);
+  const int16_t digitsY = static_cast<int16_t>((s.height - digitsHeight) / 2 - 40);
+  label(t, 0, digitsY, s.width, digits, style(Digits, Color::Black, TextAlign::Center));
+
+  const char* state = "";
+  switch (timer.state()) {
+    case Timer::State::Running:
+      state = countdown ? "Running" : "Counting";
+      break;
+    case Timer::State::Paused:
+      state = "Paused";
+      break;
+    case Timer::State::Idle:
+      state = countdown ? "Left / Right sets the minutes" : "";
+      break;
+    case Timer::State::Finished:
+      break;
+  }
+  label(t, 0, static_cast<int16_t>(digitsY + digitsHeight + 8), s.width, state,
+        style(Small, Color::Black, TextAlign::Center));
+
+  const bool idle = timer.state() == Timer::State::Idle;
+  const bool running = timer.state() == Timer::State::Running;
+  if (idle) {
+    label(t, 0, static_cast<int16_t>(s.height - kHintHeight - 40), s.width, "Up / Down: timer or stopwatch",
+          style(Small, Color::Black, TextAlign::Center));
+  }
+  const Hints hints{{idle ? "Home" : "Reset", running ? "Pause" : (idle ? "Start" : "Resume"),
+                     idle && countdown ? "-1" : "", idle && countdown ? "+1" : ""}};
+  drawHints(t, s, hints);
+}
+
+void drawTimerFinished(DrawTarget& t, const Screen s, const Timer& timer) {
+  t.fill(Rect{0, 0, s.width, s.height}, Paint::solid(Color::Black));
+  const int16_t y = static_cast<int16_t>(s.height / 2 - 120);
+  label(t, 0, y, s.width, "Time's up", style(Title, Color::White, TextAlign::Center));
+  char text[32];
+  snprintf(text, sizeof(text), "%lu minute%s", static_cast<unsigned long>(timer.minutes()),
+           timer.minutes() == 1 ? "" : "s");
+  label(t, 0, static_cast<int16_t>(y + 60), s.width, text, style(Body, Color::White, TextAlign::Center));
+  label(t, 0, static_cast<int16_t>(s.height - kHintHeight - 60), s.width, "Press any button",
+        style(Small, Color::White, TextAlign::Center));
+}
+
+void drawNoteList(DrawTarget& t, const Screen s, const char* const* names, const size_t count, const size_t selected,
+                  const char* footer) {
+  label(t, kMargin + 16, 24, static_cast<int16_t>(s.width - 2 * kMargin), "Notes", style(Title));
+  constexpr int16_t top = 92;
+  constexpr int16_t rowHeight = 40;
+  const int16_t width = static_cast<int16_t>(s.width - 2 * kMargin);
+  const size_t visible = static_cast<size_t>((s.height - top - 48) / rowHeight);
+  const size_t first = visible > 0 && selected >= visible ? selected - visible + 1 : 0;
+  for (size_t i = first; i < count + 1 && i < first + visible; ++i) {
+    const int16_t y = static_cast<int16_t>(top + static_cast<int16_t>(i - first) * rowHeight);
+    const bool chosen = i == selected;
+    if (chosen) t.fill(Rect{kMargin, y, width, static_cast<int16_t>(rowHeight - 4)}, Paint::solid(Color::Black), 4);
+    const char* name = i == 0 ? "+ New note" : names[i - 1];
+    label(t, kMargin + 16, static_cast<int16_t>(y + (rowHeight - 4 - t.lineHeight(Body)) / 2),
+          static_cast<int16_t>(width - 32), name, style(Body, chosen ? Color::White : Color::Black));
+  }
+  if (footer != nullptr) {
+    label(t, kMargin + 16, static_cast<int16_t>(s.height - 36), static_cast<int16_t>(width - 32), footer, style(Small));
+  }
+}
+
+void editorGeometry(const Screen s, uint16_t& cols, uint16_t& rows) {
+  const int fit = (s.width - 2 * 64) / kCell;
+  cols = static_cast<uint16_t>(fit < 1 ? 1 : (fit > kMaxCols ? kMaxCols : fit));
+  const int lines = (s.height - kEditorTop - kEditorBottom) / kLine;
+  rows = static_cast<uint16_t>(lines < 1 ? 1 : lines);
+}
+
+void drawEditor(DrawTarget& t, const Screen s, const Editor& editor, const EditorChrome& chrome) {
+  const TextBuffer& buf = editor.buffer();
+  const char* text = buf.data();
+  const size_t len = buf.size();
+  const uint16_t cols = editor.cols();
+  const int16_t left = static_cast<int16_t>((s.width - cols * kCell) / 2);
+  const int16_t glyphTop = static_cast<int16_t>((kLine - t.lineHeight(Text)) / 2);
+
+  const size_t cursor = buf.cursor();
+  size_t cursorLine = cursor;
+  while (cursorLine > 0 && text[cursorLine - 1] != '\n') --cursorLine;
+  const CursorPos cursorPos = locate(text, len, cols, cursor);
+
+  size_t infoLine = SIZE_MAX;
+  LineInfo info;
+  char run[4 * kMaxCols + 1];
+
+  forEachRow(text, len, cols, [&](const size_t index, const Row& row) {
+    if (index < editor.topRow()) return true;
+    const size_t visibleRow = index - editor.topRow();
+    if (visibleRow >= editor.rows()) return false;
+    const int16_t y = static_cast<int16_t>(kEditorTop + visibleRow * kLine);
+
+    if (row.lineStart != infoLine) {
+      info = classifyLine(text, len, row.lineStart);
+      infoLine = row.lineStart;
+    }
+    const bool dimmed = editor.focusMode() && row.lineStart != cursorLine;
+    const freeink::ui::FontId font = info.kind == LineKind::Heading ? TextBold : Text;
+
+    // Draw runs of same-colored, non-space characters at their cell, so
+    // spacing is exact and no layout pass can collapse spaces.
+    size_t i = row.start;
+    size_t col = 0;
+    while (i < row.end) {
+      if (text[i] == ' ') {
+        ++i;
+        ++col;
+        continue;
+      }
+      const auto colorAt = [&](const size_t at) {
+        const bool markup = info.kind == LineKind::Fence || (at >= row.lineStart && at < info.markerEnd) ||
+                            isInlineMarker(text, len, at);
+        return dimmed || markup ? Color::LightGray : Color::Black;
+      };
+      const Color color = colorAt(i);
+      const size_t startCol = col;
+      size_t n = 0;
+      while (i < row.end && text[i] != ' ' && colorAt(i) == color && n + 4 < sizeof(run)) {
+        // At most 4 bytes per cell, so malformed UTF-8 cannot overrun `run`.
+        size_t bytes = 0;
+        do {
+          if (bytes++ < 4) run[n++] = text[i];
+          ++i;
+        } while (i < row.end && isContinuation(text[i]));
+        ++col;
+      }
+      run[n] = '\0';
+      const int16_t x = static_cast<int16_t>(left + startCol * kCell);
+      t.text(Rect{x, static_cast<int16_t>(y + glyphTop), static_cast<int16_t>(s.width - x), t.lineHeight(Text)}, run,
+             style(font, color));
+    }
+
+    if (index == cursorPos.row) {
+      const int16_t x = static_cast<int16_t>(left + cursorPos.col * kCell - 1);
+      t.fill(Rect{x, static_cast<int16_t>(y + 3), 2, static_cast<int16_t>(kLine - 6)}, Paint::solid(Color::Black));
+    }
+    return true;
+  });
+
+  char line[96];
+  const char* footer = chrome.status;
+  if (footer == nullptr && editor.showStats()) {
+    const size_t words = buf.wordCount();
+    snprintf(line, sizeof(line), "%s  -  %lu word%s", chrome.fileName ? chrome.fileName : "",
+             static_cast<unsigned long>(words), words == 1 ? "" : "s");
+    footer = line;
+  }
+  if (footer != nullptr) {
+    label(t, left, static_cast<int16_t>(s.height - 30), static_cast<int16_t>(cols * kCell), footer, style(Small));
+  }
+}
+
+void drawSleep(DrawTarget& t, const Screen s) {
+  label(t, 0, static_cast<int16_t>(s.height / 2 - 40), s.width, "InkDeck",
+        style(Title, Color::Black, TextAlign::Center));
+  label(t, 0, static_cast<int16_t>(s.height / 2 + 16), s.width, "Press the power button to wake",
+        style(Small, Color::Black, TextAlign::Center));
+}
+
+}  // namespace views
+}  // namespace inkdeck

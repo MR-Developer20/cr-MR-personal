@@ -184,6 +184,51 @@ jobs:
           path: firmware-stats.json
           if-no-files-found: error
 
+  build-inkdeck:
+    name: Build InkDeck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+          enable-cache: false
+
+      - name: Install PlatformIO Core
+        run: uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-inkdeck-${{ hashFiles('inkdeck/platformio.ini') }}
+          restore-keys: pio-${{ runner.os }}-inkdeck-
+
+      - name: Build InkDeck firmware
+        run: |
+          set -euo pipefail
+          cd inkdeck
+          pio run -e gh_release | tee pio.log
+          {
+            echo '## InkDeck build stats'
+            grep -E "RAM:\s|Flash:\s" pio.log | sed 's/^/- /' || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: inkdeck-firmware.bin
+          path: inkdeck/.pio/build/gh_release/firmware.bin
+          if-no-files-found: error
+
   unit-tests:
     runs-on: ubuntu-latest
     steps:
@@ -222,6 +267,7 @@ jobs:
     name: Test Status
     needs:
       - build
+      - build-inkdeck
       - clang-format
       - cppcheck
       - unit-tests

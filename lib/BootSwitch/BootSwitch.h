@@ -3,7 +3,7 @@
 #include <stddef.h>
 
 // High-level dual-OS slot API layered on ota_boot::switchTo (OtaBootSwitch.h).
-// Shared by CrossPoint and the vendored Biscuit firmware (biscuit/): each OS
+// Shared by CrossPoint and the InkDeck firmware (inkdeck/): each OS
 // lives in one of the two OTA app slots and uses this to inspect and boot the
 // other one.
 //
