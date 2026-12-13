@@ -66,6 +66,31 @@ class MiniSqlite {
     // Returns nullptr on NULL / non-blob-or-text / OOM / read error; sets *size on success.
     std::unique_ptr<uint8_t[]> getColumnBytes(int col, size_t* size) const;
 
+    // Sequential reader over one text/blob column of the current row. It keeps its place in
+    // the overflow chain, so a whole value is read in one pass without buffering it.
+    class ColumnReader {
+     public:
+      uint32_t size() const { return size_; }
+      uint32_t remaining() const { return size_ - pos_; }
+      bool ok() const { return ok_; }
+      // Read up to `len` bytes; fewer only at the end of the value. Returns the bytes read,
+      // and 0 at the end or on a read error (see ok()).
+      size_t read(uint8_t* dest, size_t len);
+
+     private:
+      friend class Cursor;
+      const Cursor* cur_ = nullptr;
+      uint32_t start_ = 0;  // logical payload offset of the value
+      uint32_t size_ = 0;
+      uint32_t pos_ = 0;
+      uint32_t ovPage_ = 0;   // overflow page that holds ovStart_
+      uint64_t ovStart_ = 0;  // logical payload offset of ovPage_'s first content byte
+      bool ok_ = false;
+    };
+    // Start reading a text/blob column. Returns false on NULL / non-blob-or-text. The reader
+    // is valid only until the next call to next().
+    bool openColumn(int col, ColumnReader& out) const;
+
    private:
     friend class MiniSqlite;
     explicit Cursor(MiniSqlite* db) : db_(db) {}

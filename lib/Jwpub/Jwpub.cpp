@@ -279,10 +279,94 @@ std::string findDbMember(ZipFile& zip) {
   return found;
 }
 
+// Feeds one document's Content to InflateStream: reads the ciphertext from the database a
+// piece at a time and decrypts each piece in place, so only `buf` is held in RAM.
+struct ContentSource {
+  MiniSqlite::Cursor::ColumnReader column;
+  JwpubCrypto::CbcDecryptor aes;
+  bool unreadable = false;  // bad ciphertext or padding
+  bool readError = false;   // SD read failed
+  // Multiple of the AES block size, so every piece is whole blocks.
+  uint8_t buf[1024];
+
+  static size_t fill(void* ctx, const uint8_t** data) {
+    auto* self = static_cast<ContentSource*>(ctx);
+    const size_t n = self->column.read(self->buf, sizeof(self->buf));
+    if (n == 0) {
+      self->readError |= !self->column.ok();
+      return 0;
+    }
+    size_t plain = 0;
+    if (!self->aes.update(self->buf, n, self->column.remaining() == 0, &plain)) {
+      self->unreadable = true;
+      return 0;
+    }
+    *data = self->buf;
+    return plain;
+  }
+};
+static_assert(sizeof(ContentSource::buf) % 16 == 0, "pieces must be whole AES blocks");
+
+enum class DocResult {
+  Ok,
+  Unreadable,  // the document's own data is bad: shown as the notice
+  Abort,       // out of memory or SD error: may be temporary, so nothing is cached
+};
+
+// Decrypt, inflate and strip one document's Content into `buf`, flushing to `out` as it
+// grows. The caller has checked that Content is a non-empty value.
+DocResult appendDocumentText(const MiniSqlite::Cursor& cur, int contentCol,
+                             const uint8_t keyIv[JwpubCrypto::KEY_IV_SIZE], InflateStream& inflate, HalFile& out,
+                             std::string& buf) {
+  ContentSource src;
+  if (!cur.openColumn(contentCol, src.column) || src.column.size() % 16 != 0) {
+    return DocResult::Unreadable;
+  }
+  if (!src.aes.begin(keyIv)) {
+    return DocResult::Abort;
+  }
+  if (!inflate.init(/*streaming=*/true)) {
+    LOG_ERR("JWPUB", "inflate init OOM");
+    return DocResult::Abort;
+  }
+  inflate.setFill(&ContentSource::fill, &src);
+  inflate.setZlibWrapped();
+
+  HtmlTextStripper stripper(buf);
+  uint8_t chunk[1024];
+  size_t docInflated = 0;
+  DocResult result = DocResult::Unreadable;
+  while (true) {
+    size_t produced = 0;
+    const InflateStream::Status status = inflate.readAtMost(chunk, sizeof(chunk), &produced);
+    if (produced > 0) {
+      stripper.feed(chunk, produced);
+      docInflated += produced;
+      if (docInflated > MAX_DOC_INFLATED) {  // runaway / zlib-bomb guard
+        break;
+      }
+    }
+    if (status == InflateStream::Status::Done) {
+      result = src.unreadable ? DocResult::Unreadable : DocResult::Ok;
+      break;
+    }
+    if (status == InflateStream::Status::Error || (status == InflateStream::Status::Ok && produced == 0)) {
+      break;
+    }
+    if (!flushIfLarge(out, buf, 4096)) {
+      return DocResult::Abort;
+    }
+  }
+  stripper.finish();
+  return src.readError ? DocResult::Abort : result;
+}
+
 // Read every Document, decrypt/inflate/strip its Content, and write the concatenated text
-// to `outPath`. Returns true if at least one document was written.
+// to `outPath`. Where a document's data is unreadable, `unreadableNotice` is written after
+// any of its text read before the failure.
+// Returns true if at least one document was written.
 bool writeContentText(const std::string& dbPath, const uint8_t keyIv[JwpubCrypto::KEY_IV_SIZE],
-                      const std::string& outPath) {
+                      const std::string& outPath, const char* unreadableNotice) {
   MiniSqlite db;
   if (!db.open(dbPath)) {
     return false;
@@ -308,18 +392,13 @@ bool writeContentText(const std::string& dbPath, const uint8_t keyIv[JwpubCrypto
   std::string buf;
   buf.reserve(8192);
   size_t docCount = 0;
+  size_t failedCount = 0;
 
   MiniSqlite::Cursor cur = db.scan(doc.rootPage);
   while (cur.next()) {
-    size_t encLen = 0;
-    auto enc = cur.getColumnBytes(contentCol, &encLen);
-    if (!enc || encLen == 0) {
-      continue;
-    }
-    size_t zlibLen = 0;
-    if (!JwpubCrypto::decryptInPlace(keyIv, enc.get(), encLen, &zlibLen)) {
-      LOG_ERR("JWPUB", "decrypt failed for document rowid=%lld", static_cast<long long>(cur.rowid()));
-      continue;
+    MiniSqlite::Cursor::ColumnReader content;
+    if (!cur.openColumn(contentCol, content) || content.size() == 0) {
+      continue;  // NULL or empty Content: nothing to show
     }
 
     // Optional plaintext document title as a heading line.
@@ -331,44 +410,17 @@ bool writeContentText(const std::string& dbPath, const uint8_t keyIv[JwpubCrypto
       }
     }
 
-    if (!inflate.init(/*streaming=*/true)) {
-      LOG_ERR("JWPUB", "inflate init OOM");
+    const DocResult result = appendDocumentText(cur, contentCol, keyIv, inflate, out, buf);
+    if (result == DocResult::Abort) {
       return false;
     }
-    inflate.setSource(enc.get(), zlibLen);
-    inflate.setZlibWrapped();
-
-    HtmlTextStripper stripper(buf);
-    uint8_t chunk[1024];
-    bool inflateOk = true;
-    size_t docInflated = 0;
-    while (true) {
-      size_t produced = 0;
-      const InflateStream::Status status = inflate.readAtMost(chunk, sizeof(chunk), &produced);
-      if (produced > 0) {
-        stripper.feed(chunk, produced);
-        docInflated += produced;
-        if (docInflated > MAX_DOC_INFLATED) {  // runaway / zlib-bomb guard
-          inflateOk = false;
-          break;
-        }
-      }
-      if (status == InflateStream::Status::Done) {
-        break;
-      }
-      if (status == InflateStream::Status::Error || (status == InflateStream::Status::Ok && produced == 0)) {
-        inflateOk = false;
-        break;
-      }
-      if (!flushIfLarge(out, buf, 4096)) {
-        return false;
-      }
-    }
-    stripper.finish();
-    if (!inflateOk) {
-      LOG_ERR("JWPUB", "inflate failed for document rowid=%lld", static_cast<long long>(cur.rowid()));
-      buf.clear();
-      continue;
+    if (result == DocResult::Ok) {
+      docCount++;
+    } else {
+      LOG_ERR("JWPUB", "document rowid=%lld unreadable", static_cast<long long>(cur.rowid()));
+      buf += '\n';
+      buf += unreadableNotice;
+      failedCount++;
     }
 
     buf += "\n\n";  // blank line between documents
@@ -376,10 +428,9 @@ bool writeContentText(const std::string& dbPath, const uint8_t keyIv[JwpubCrypto
       return false;
     }
     buf.clear();
-    docCount++;
   }
 
-  LOG_INF("JWPUB", "converted %zu documents", docCount);
+  LOG_INF("JWPUB", "converted %zu documents, %zu unreadable", docCount, failedCount);
   return docCount > 0;
 }
 
@@ -410,7 +461,7 @@ bool Jwpub::clearCache() const {
   return true;
 }
 
-bool Jwpub::convert() {
+bool Jwpub::convert(const char* unreadableNotice) {
   // 1. Outer ZIP → manifest.json → key/IV.
   ZipFile outer(filepath);
   size_t manifestSize = 0;
@@ -473,24 +524,25 @@ bool Jwpub::convert() {
     return false;
   }
 
-  // 3. Decrypt/inflate/strip every Document into content.txt (atomic via .part).
+  // 3. Decrypt/inflate/strip every Document into the text file (atomic via .part).
   const std::string partPath = getContentPath() + ".part";
-  const bool ok = writeContentText(dbPath, keyIv, partPath);
+  const bool ok = writeContentText(dbPath, keyIv, partPath, unreadableNotice);
   Storage.remove(dbPath.c_str());
   if (!ok) {
     Storage.remove(partPath.c_str());
     return false;
   }
   Storage.remove(getContentPath().c_str());
+  Storage.remove((cachePath + "/content.txt").c_str());  // pre-v2 text, which dropped large chapters
   if (!Storage.rename(partPath.c_str(), getContentPath().c_str())) {
-    LOG_ERR("JWPUB", "failed to promote content.txt");
+    LOG_ERR("JWPUB", "failed to promote content text");
     Storage.remove(partPath.c_str());
     return false;
   }
   return true;
 }
 
-bool Jwpub::load() {
+bool Jwpub::load(const char* unreadableNotice) {
   if (loaded) {
     return true;
   }
@@ -511,11 +563,11 @@ bool Jwpub::load() {
 
   if (Storage.exists(getContentPath().c_str())) {
     loaded = true;
-    LOG_DBG("JWPUB", "reusing cached content.txt for %s", filepath.c_str());
+    LOG_DBG("JWPUB", "reusing cached text for %s", filepath.c_str());
     return true;
   }
 
-  if (!convert()) {
+  if (!convert(unreadableNotice)) {
     LOG_ERR("JWPUB", "conversion failed for %s", filepath.c_str());
     return false;
   }

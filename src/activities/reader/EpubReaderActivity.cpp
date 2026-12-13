@@ -279,7 +279,7 @@ bool EpubReaderActivity::loadBook() {
       return false;
     }
     // First open: extracting + decrypting every document takes a few seconds; a cached open
-    // reuses content.txt almost instantly.
+    // reuses the converted text almost instantly.
     const bool jwpubUncached = !Storage.exists(jwpub->getContentPath().c_str());
     if (jwpubUncached) {
       disableFastInitialRefresh();
@@ -290,7 +290,7 @@ bool EpubReaderActivity::loadBook() {
       // Lend the framebuffer's 48 KB to the conversion (the inflate window claims from it).
       std::optional<GfxRenderer::FrameBufferLoan> loan;
       if (jwpubUncached) loan.emplace(renderer);
-      jwpubLoaded = jwpub->load();
+      jwpubLoaded = jwpub->load(tr(STR_JWPUB_UNREADABLE));
     }
     if (!jwpubLoaded) {
       LOG_ERR("ERS", "Failed to load JWPUB: %s", bookPath.c_str());

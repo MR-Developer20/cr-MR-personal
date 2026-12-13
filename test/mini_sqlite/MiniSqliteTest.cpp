@@ -214,6 +214,48 @@ TEST(MiniSqliteTest, ReadsBlobAcrossOverflowPages) {
   EXPECT_TRUE(std::equal(content.begin(), content.end(), bytes.get()));
 }
 
+TEST(MiniSqliteTest, ColumnReaderStreamsBlobAcrossOverflowPages) {
+  Bytes content(1500);
+  for (size_t i = 0; i < content.size(); i++) content[i] = static_cast<uint8_t>(i * 7);
+  Db db(6);
+  db.schema(2);
+  db.leaf(2, {{1, docRow("Big", content)}}, 3);
+  db.install();
+
+  MiniSqlite sql;
+  ASSERT_TRUE(sql.open(PATH));
+  MiniSqlite::Cursor c = sql.scan(2);
+  ASSERT_TRUE(c.next());
+  MiniSqlite::Cursor::ColumnReader reader;
+  ASSERT_TRUE(c.openColumn(2, reader));
+  ASSERT_EQ(reader.size(), content.size());
+  // An odd piece size makes reads straddle the local part and every overflow page boundary.
+  Bytes out;
+  uint8_t piece[37];
+  size_t n;
+  while ((n = reader.read(piece, sizeof(piece))) > 0) out.insert(out.end(), piece, piece + n);
+  EXPECT_TRUE(reader.ok());
+  EXPECT_EQ(reader.remaining(), 0u);
+  EXPECT_EQ(out, content);
+}
+
+TEST(MiniSqliteTest, ColumnReaderRefusesNonByteColumns) {
+  Db db(2);
+  db.schema(2);
+  db.leaf(2, {{1, docRow("One", {1})}});
+  db.install();
+
+  MiniSqlite sql;
+  ASSERT_TRUE(sql.open(PATH));
+  MiniSqlite::Cursor c = sql.scan(2);
+  ASSERT_TRUE(c.next());
+  MiniSqlite::Cursor::ColumnReader reader;
+  EXPECT_FALSE(c.openColumn(0, reader));  // NULL (rowid alias)
+  EXPECT_FALSE(c.openColumn(9, reader));  // out of range
+  uint8_t b;
+  EXPECT_EQ(reader.read(&b, 1), 0u);
+}
+
 TEST(MiniSqliteTest, WalksInteriorPagesInOrder) {
   Db db(4);
   db.schema(2);
@@ -345,6 +387,25 @@ TEST(MiniSqliteTest, RefusesOverflowPagePastEndOfFile) {
   EXPECT_FALSE(c.getColumnBytes(2, &size));
 }
 
+TEST(MiniSqliteTest, ColumnReaderStopsAtOverflowPagePastEndOfFile) {
+  Bytes content(1500, 0x5a);
+  Db db(6);
+  db.schema(2);
+  db.leaf(2, {{1, docRow("Big", content)}}, 3);
+  putU32(db.file, db.base(3), 1000);  // second overflow page is past the end
+  db.install();
+
+  MiniSqlite sql;
+  ASSERT_TRUE(sql.open(PATH));
+  MiniSqlite::Cursor c = sql.scan(2);
+  ASSERT_TRUE(c.next());
+  MiniSqlite::Cursor::ColumnReader reader;
+  ASSERT_TRUE(c.openColumn(2, reader));
+  Bytes out(content.size());
+  EXPECT_EQ(reader.read(out.data(), out.size()), 0u);
+  EXPECT_FALSE(reader.ok());
+}
+
 // Writes one leaf cell whose payload claims `claimed` bytes but holds only `local` on the page,
 // followed by an overflow pointer. Used to fake records far larger than the file.
 void oversizedCell(Db& db, uint32_t page, uint64_t claimed, const Bytes& local, uint32_t overflow) {
@@ -422,6 +483,13 @@ TEST(MiniSqliteTest, LoopingOverflowChainReadsNoMoreThanTheFile) {
   size_t size = 0;
   c.getColumnBytes(2, &size);
   EXPECT_LE(fake::reads - readsBefore, 2u * 14u);
+
+  MiniSqlite::Cursor::ColumnReader reader;
+  ASSERT_TRUE(c.openColumn(2, reader));
+  Bytes out(content.size());
+  const unsigned streamReadsBefore = fake::reads;
+  reader.read(out.data(), out.size());
+  EXPECT_LE(fake::reads - streamReadsBefore, 2u * 14u);
 }
 
 TEST(MiniSqliteTest, RefusesUsableSizeBelowSqliteMinimum) {

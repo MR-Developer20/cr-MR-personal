@@ -1,5 +1,7 @@
 #pragma once
 
+#include <mbedtls/aes.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -43,4 +45,25 @@ class JwpubCrypto {
   // `keyIv` is key||iv as produced by deriveKeyIv(). Returns false on bad length,
   // an mbedtls error, or invalid padding.
   static bool decryptInPlace(const uint8_t keyIv[KEY_IV_SIZE], uint8_t* data, size_t len, size_t* outLen);
+
+  // Decrypts one AES-128-CBC ciphertext in pieces, so a large document never has to sit in
+  // RAM at once. Each piece is decrypted in place and must be a multiple of 16 bytes; mark
+  // the final piece `last` so its PKCS#7 padding is checked and removed.
+  class CbcDecryptor {
+   public:
+    CbcDecryptor();
+    ~CbcDecryptor();
+    CbcDecryptor(const CbcDecryptor&) = delete;
+    CbcDecryptor& operator=(const CbcDecryptor&) = delete;
+
+    bool begin(const uint8_t keyIv[KEY_IV_SIZE]);
+    // On success writes the plaintext length to *outLen (shorter than `len` only for the
+    // last piece). Returns false on a bad length, an mbedtls error, or invalid padding.
+    bool update(uint8_t* data, size_t len, bool last, size_t* outLen);
+
+   private:
+    mbedtls_aes_context ctx_;
+    uint8_t iv_[IV_SIZE] = {};  // chained across pieces
+    bool ready_ = false;
+  };
 };
