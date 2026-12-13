@@ -11,6 +11,7 @@
 #include "activities/util/ConfirmationActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "network/FirmwareFlasher.h"
 #include "network/OtaUpdater.h"
 
 void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
@@ -59,6 +60,7 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
 
   {
     RenderLock lock(*this);
+    firmware_flash::describeUpdateTarget(updateTarget, sizeof(updateTarget), tr(STR_EMPTY_SLOT));
     state = WAITING_CONFIRMATION;
   }
   const char* options[] = {tr(STR_CANCEL), tr(STR_UPDATE)};
@@ -150,6 +152,10 @@ void OtaUpdateActivity::render(RenderLock&&) {
                       (std::string(tr(STR_CURRENT_VERSION)) + CROSSPOINT_VERSION).c_str());
     renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding, infoTop + height + metrics.verticalSpacing,
                       (std::string(tr(STR_NEW_VERSION)) + updater.getLatestVersion()).c_str());
+    if (updateTarget[0] != '\0') {
+      renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding, infoTop + 2 * (height + metrics.verticalSpacing),
+                        (std::string(tr(STR_INSTALLS_TO)) + updateTarget).c_str());
+    }
 
     if (confirmPopup.processRender(renderer, mappedInput)) return;
   } else if (state == UPDATE_IN_PROGRESS) {

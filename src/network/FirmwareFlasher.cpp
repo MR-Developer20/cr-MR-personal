@@ -1,6 +1,7 @@
 #include "FirmwareFlasher.h"
 
 #include <Arduino.h>
+#include <BootSwitch.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <OtaBootSwitch.h>
@@ -10,6 +11,7 @@
 #include <spi_flash_mmap.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 
@@ -66,6 +68,17 @@ const char* resultName(Result r) {
       return "OTADATA_FAIL";
   }
   return "?";
+}
+
+void describeUpdateTarget(char* out, size_t outLen, const char* emptyLabel) {
+  boot_switch::PassiveSlotInfo info = {};
+  if (boot_switch::peekPassiveSlot(info)) {
+    boot_switch::describeSlot(info, out, outLen);
+  } else if (info.label[0] != '\0') {
+    snprintf(out, outLen, "%s (%s)", info.label, emptyLabel);
+  } else if (outLen > 0) {
+    out[0] = '\0';
+  }
 }
 
 uint16_t runningPartitionChipId() {
