@@ -153,8 +153,11 @@ void OtaUpdateActivity::render(RenderLock&&) {
     renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding, infoTop + height + metrics.verticalSpacing,
                       (std::string(tr(STR_NEW_VERSION)) + updater.getLatestVersion()).c_str());
     if (updateTarget[0] != '\0') {
+      const std::string line =
+          renderer.truncatedText(UI_10_FONT_ID, (std::string(tr(STR_INSTALLS_TO)) + updateTarget).c_str(),
+                                 pageWidth - metrics.contentSidePadding * 2);
       renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding, infoTop + 2 * (height + metrics.verticalSpacing),
-                        (std::string(tr(STR_INSTALLS_TO)) + updateTarget).c_str());
+                        line.c_str());
     }
 
     if (confirmPopup.processRender(renderer, mappedInput)) return;
