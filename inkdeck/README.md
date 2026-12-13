@@ -17,7 +17,7 @@ Keyboard, Timer and the switch screen, labels next to them say what each does.
 | Screen | Buttons |
 | --- | --- |
 | Home | Right (top) or side Up moves up, Left or side Down moves down, Confirm opens |
-| Timer | Confirm start/pause, Back reset, then home. While stopped: Left/Right set the minutes (-1/+1; 1-minute steps up to 10, then 5), side Up/Down switch timer or stopwatch |
+| Timer | Confirm start/pause, Back reset, then home. While stopped: Left/Right set the minutes (1-minute steps up to 10, then 5; the labels show the step), side Up/Down switch timer or stopwatch |
 | Notes | as on Home, Confirm open, Back home |
 | Editor | side Up/Down page, Back saves and closes |
 

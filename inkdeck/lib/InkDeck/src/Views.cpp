@@ -165,7 +165,7 @@ void drawTimer(DrawTarget& t, const Screen s, const Timer& timer, const uint32_t
       state = "Paused";
       break;
     case Timer::State::Idle:
-      state = countdown ? "-1 / +1 set the minutes" : "";
+      state = countdown ? "- / + set the minutes" : "";
       break;
     case Timer::State::Finished:
       break;
@@ -179,8 +179,12 @@ void drawTimer(DrawTarget& t, const Screen s, const Timer& timer, const uint32_t
     label(t, 0, static_cast<int16_t>(s.height - 44), width, "Side buttons: timer or stopwatch",
           style(Small, Color::Black, TextAlign::Center));
   }
-  const Hints hints{{idle ? "Home" : "Reset", running ? "Pause" : (idle ? "Start" : "Resume"),
-                     idle && countdown ? "-1" : "", idle && countdown ? "+1" : ""}};
+  // The labels show the step Timer::stepMinutes takes from here, none at the limits.
+  const uint32_t minutes = timer.minutes();
+  const bool setting = idle && countdown;
+  const char* down = !setting || minutes <= Timer::kMinMinutes ? "" : (minutes <= 10 ? "-1" : "-5");
+  const char* up = !setting || minutes >= Timer::kMaxMinutes ? "" : (minutes < 10 ? "+1" : "+5");
+  const Hints hints{{idle ? "Home" : "Reset", running ? "Pause" : (idle ? "Start" : "Resume"), down, up}};
   drawHints(t, s, hints);
 }
 
