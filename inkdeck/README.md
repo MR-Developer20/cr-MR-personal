@@ -1,0 +1,79 @@
+# InkDeck
+
+InkDeck is the second firmware of the dual-OS setup on the Xteink X4 (and X3).
+CrossPoint lives in one app slot and InkDeck in the other. InkDeck is small on
+purpose: it starts on an app switcher and has two apps.
+
+- **Write**: a distraction-free Markdown editor. Notes are plain `.md` files in
+  `/InkDeck/` on the SD card.
+- **Timer**: a countdown timer (1 to 90 minutes) and a stopwatch.
+
+## Using it
+
+| Screen | Buttons |
+| --- | --- |
+| Home | Up/Down or Left/Right choose, Confirm opens |
+| Timer | Confirm start/pause, Back reset, then home. While stopped: Left/Right set the minutes (1-minute steps up to 10, then 5), Up/Down switch timer or stopwatch |
+| Notes | Up/Down choose, Confirm open, Back home |
+| Editor | Up/Down page, Back saves and closes |
+
+Power sleeps the device from any screen (a running timer stops). Without an
+SD card InkDeck only shows a message; the switch to CrossPoint still works. With no input
+for 10 minutes and no timer running, InkDeck sleeps by itself.
+
+### Writing
+
+Typing needs a Bluetooth keyboard. Pair it once from **Home > Keyboard**: put
+the keyboard in pairing mode, choose **Search for keyboards**, then choose the
+keyboard. If it shows a code, type the code on the keyboard and press Enter.
+Later it reconnects by itself when you open Write. Without a keyboard, notes
+open read only.
+
+The editor shows only the text, in a monospaced font. Markdown stays plain text:
+markers such as `#`, `-`, `>`, `*` and `` ` `` are drawn in gray, and headings
+are bold. Notes save by themselves 3 seconds after you stop typing, and when you
+close them or the device sleeps.
+
+| Keys | Action |
+| --- | --- |
+| Arrows, Home/End, Page Up/Down | Move |
+| Enter in a list or quote | Continues it; Enter on an empty item ends it |
+| Ctrl/Cmd+S | Save now |
+| Ctrl/Cmd+D | Focus mode on or off: dims every paragraph but the current one |
+| Ctrl/Cmd+I | Show or hide the file name and word count |
+| Esc | Save and close |
+| Ctrl/Cmd+N (in the note list) | New note |
+
+New notes are named `Note 1.md`, `Note 2.md` and so on; rename them on a
+computer. A note can hold up to 64 KB (about 10,000 words). The keyboard map is
+US QWERTY and types ASCII. Notes with Western European accents (Latin-1)
+display correctly; other scripts do not. The note list shows up to 200 notes.
+
+### Switching to CrossPoint
+
+Choose **CrossPoint** on the Home screen, or hold **Up** while pressing
+**Power** to turn the device on, then confirm with **Switch**. From CrossPoint, use **Settings > Switch OS**
+or the same Up + Power chord to come back.
+
+## Building
+
+```sh
+cd inkdeck
+pio run -e default -t upload   # development build, flashes the connected device
+```
+
+`make -C tools inkdeck` (from the repo root) builds the release image into
+`dist/inkdeck-<version>-ota1.bin`. Like CrossPoint's image, it can be written to
+either slot; the on-device SD updater always writes the slot that is not
+running.
+
+The app logic and screens are in `lib/InkDeck/` and need no hardware, so the
+host tests in `test/inkdeck/` cover them. Set `INKDECK_PREVIEW_DIR` when running
+`InkDeckTest` to write a PBM image of every screen.
+
+Memory: the note buffer is a fixed 64 KB array (`TextBuffer`), the only large
+allocation. Layout is recomputed from the whole text on every key press instead
+of being cached; this has not been timed on the device yet.
+
+The fonts in `lib/InkDeck/src/fonts/` are bitmaps generated from IBM Plex Mono
+(SIL Open Font License, see `licenses/`) by `tools/gen_fonts.sh`.

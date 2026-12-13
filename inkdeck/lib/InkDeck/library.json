@@ -1,0 +1,7 @@
+{
+  "name": "InkDeck",
+  "version": "0.1.0",
+  "description": "InkDeck app logic and screens: hardware-free, also built by the host tests",
+  "frameworks": "*",
+  "platforms": "*"
+}

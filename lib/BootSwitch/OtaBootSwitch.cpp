@@ -1,15 +1,8 @@
 #include "OtaBootSwitch.h"
 
 #include <esp_rom_crc.h>
+#include <spi_flash_mmap.h>  // SPI_FLASH_SEC_SIZE
 #include <string.h>
-
-// SPI_FLASH_SEC_SIZE moved headers in IDF 5.x; keep the 4.x fallback so the
-// vendored Biscuit build (biscuit/) compiles even if it pins an older core.
-#if __has_include(<spi_flash_mmap.h>)
-#include <spi_flash_mmap.h>
-#else
-#include <esp_spi_flash.h>
-#endif
 
 #include "BootSwitchLog.h"
 

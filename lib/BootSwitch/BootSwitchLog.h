@@ -1,9 +1,9 @@
 #pragma once
 
-// BootSwitch is shared with the vendored Biscuit firmware (biscuit/), which
-// must not inherit lib/Logging: that header aliases Serial to an HWCDC and
-// hijacks the Serial symbol via macro, both of which are CrossPoint build
-// assumptions. Biscuit builds define BOOTSWITCH_USE_ESP_LOG to route through
+// BootSwitch is shared with the InkDeck firmware (inkdeck/), which does not
+// link lib/Logging: that header aliases Serial to an HWCDC and hijacks the
+// Serial symbol via macro, both of which are CrossPoint build assumptions.
+// InkDeck builds define BOOTSWITCH_USE_ESP_LOG to route through
 // the IDF logger instead; CrossPoint builds keep the mandated LOG_* macros.
 #if defined(BOOTSWITCH_USE_ESP_LOG)
 #include <esp_log.h>

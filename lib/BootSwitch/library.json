@@ -1,7 +1,7 @@
 {
   "name": "BootSwitch",
   "version": "0.1.0",
-  "description": "Dual-OS OTA slot swap shared by CrossPoint and the vendored Biscuit firmware",
+  "description": "Dual-OS OTA slot swap shared by CrossPoint and the InkDeck firmware",
   "frameworks": "arduino",
   "platforms": "espressif32"
 }

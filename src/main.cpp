@@ -755,7 +755,7 @@ void setup() {
   const bool bootChordEligible =
       wakeupReason == HalGPIO::WakeupReason::PowerButton && !BoardConfig::isPaperMono() && !BoardConfig::isPicco();
   // Dual-OS boards (the ESP32-C3 X3/X4) pair two chords: UP + DOWN + POWER opens the SD recovery
-  // firmware picker and UP + POWER switches to the other OS (biscuit's UP + POWER switches back).
+  // firmware picker and UP + POWER switches to the other OS (InkDeck's UP + POWER switches back).
   // DOWN alone is deliberately left free: POWER+DOWN is the runtime screenshot chord (see loop())
   // and would otherwise hijack wake-from-sleep. Other boards keep the single-key recovery gesture.
   const bool dualOsBoard = gpio.deviceIsX3() || gpio.deviceIsX4();

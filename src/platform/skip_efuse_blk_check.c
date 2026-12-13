@@ -1,3 +1,4 @@
+// InkDeck has a copy in inkdeck/src/; keep them alike.
 // Override the prebuilt libbootloader_support.a implementation.
 // The X3's validation code misreads the new image's esp_app_desc_t through a
 // misaligned bootloader_mmap pointer, producing garbage eFuse block revision
