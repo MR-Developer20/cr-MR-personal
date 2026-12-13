@@ -11,9 +11,15 @@ namespace {
 
 constexpr int MAX_BTREE_DEPTH = 32;  // guards against corrupt/cyclic interior pages
 constexpr uint32_t MAX_RECORD_HEADER = 512;
+// SQLite's format minimum; also keeps the local-payload formulas from underflowing.
+constexpr uint32_t MIN_USABLE_SIZE = 480;
+constexpr uint64_t MAX_PAYLOAD = 1u << 30;
+// getText() builds a std::string, whose failed allocation aborts under -fno-exceptions.
+// Titles and schema SQL are far smaller; larger text is refused.
+constexpr uint32_t MAX_TEXT_BYTES = 16384;
 
 // Byte length of a value with the given SQLite serial type.
-uint32_t serialSize(uint64_t st) {
+uint64_t serialSize(uint64_t st) {
   switch (st) {
     case 0:
     case 8:
@@ -35,7 +41,7 @@ uint32_t serialSize(uint64_t st) {
     case 7:
       return 8;
     default:
-      return static_cast<uint32_t>((st - 12) / 2);  // even = blob, odd = text
+      return (st - 12) / 2;  // even = blob, odd = text
   }
 }
 
@@ -240,7 +246,12 @@ bool MiniSqlite::open(const std::string& path) {
   }
   pageSize_ = ps;
   usableSize_ = ps - hdr[20];  // byte 20 = bytes of unused reserved space at end of each page
-  textEncoding_ = hdr[59];     // 4-byte BE int at 56..59; value 1=UTF-8, 2/3=UTF-16
+  if (usableSize_ < MIN_USABLE_SIZE) {
+    LOG_ERR("MINISQL", "bad usable size %u", usableSize_);
+    return false;
+  }
+  pageCount_ = static_cast<uint32_t>(std::min<uint64_t>(file_.fileSize64() / ps, UINT32_MAX));
+  textEncoding_ = hdr[59];  // 4-byte BE int at 56..59; value 1=UTF-8, 2/3=UTF-16
   if (textEncoding_ != 1) {
     LOG_INF("MINISQL", "non-UTF8 text encoding %u; text columns may be misread", textEncoding_);
   }
@@ -310,7 +321,10 @@ bool MiniSqlite::findTable(const char* tableName, TableInfo& out) {
       return false;
     }
     std::string sql;
-    c.getText(4, sql);
+    if (!c.getText(4, sql)) {
+      LOG_ERR("MINISQL", "table %s has no readable sql", tableName);
+      return false;
+    }
     out.rootPage = static_cast<uint32_t>(root);
     parseColumnsFromCreateSql(sql, out.columns, out.rowidAlias);
     LOG_DBG("MINISQL", "found table %s root=%u cols=%u", tableName, out.rootPage,
@@ -321,10 +335,12 @@ bool MiniSqlite::findTable(const char* tableName, TableInfo& out) {
 }
 
 bool MiniSqlite::Cursor::pushPage(uint32_t page) {
-  if (page == 0 || stack_.size() >= MAX_BTREE_DEPTH) {
+  // A valid b-tree visits each page once, so more visits than pages means a loop.
+  if (page == 0 || page > db_->pageCount_ || stack_.size() >= MAX_BTREE_DEPTH || pagesVisited_ >= db_->pageCount_) {
     ok_ = false;
     return false;
   }
+  pagesVisited_++;
   Frame f;
   f.page = page;
   f.headerOffset = (page == 1) ? 100 : 0;
@@ -342,7 +358,8 @@ bool MiniSqlite::Cursor::pushPage(uint32_t page) {
     ok_ = false;
     return false;
   }
-  if (!db_->readU16BE(hdr + 3, f.numCells)) {
+  const uint32_t cellArrayEnd = f.headerOffset + (type == 0x05 ? 12u : 8u);
+  if (!db_->readU16BE(hdr + 3, f.numCells) || cellArrayEnd + f.numCells * 2u > db_->usableSize_) {
     ok_ = false;
     return false;
   }
@@ -387,7 +404,8 @@ bool MiniSqlite::Cursor::next() {
         }
         f.nextCell++;
         uint32_t child;
-        if (!db_->readU32BE(base + cellPtr, child)) {  // interior cell begins with the left child page
+        if (cellPtr + 4u > db_->usableSize_ ||
+            !db_->readU32BE(base + cellPtr, child)) {  // interior cell begins with the left child page
           ok_ = false;
           return false;
         }
@@ -411,6 +429,9 @@ bool MiniSqlite::Cursor::next() {
 bool MiniSqlite::Cursor::parseCurrentCell(uint32_t cellPtr) {
   const uint32_t page = stack_.back().page;
   const uint64_t base = db_->pageBaseOf(page);
+  if (cellPtr >= db_->usableSize_) {
+    return false;
+  }
 
   uint64_t payloadLen = 0;
   const int c1 = db_->readVarint(base + cellPtr, payloadLen);
@@ -420,6 +441,11 @@ bool MiniSqlite::Cursor::parseCurrentCell(uint32_t cellPtr) {
   uint64_t rowid = 0;
   const int c2 = db_->readVarint(base + cellPtr + c1, rowid);
   if (c2 == 0) {
+    return false;
+  }
+  // Real records stay under SQLite's ~1 GB length limit; larger is corruption, and offsets
+  // below are 32-bit.
+  if (payloadLen > MAX_PAYLOAD) {
     return false;
   }
 
@@ -434,11 +460,19 @@ bool MiniSqlite::Cursor::parseCurrentCell(uint32_t cellPtr) {
   const uint32_t X = U - 35;
   if (payloadLen <= X) {
     cur_.localLen = static_cast<uint32_t>(payloadLen);
+    if (cur_.payloadStart + cur_.localLen > U) {
+      return false;
+    }
   } else {
     const uint32_t M = ((U - 12) * 32 / 255) - 23;
     const uint32_t K = M + static_cast<uint32_t>((payloadLen - M) % (U - 4));
     cur_.localLen = (K <= X) ? K : M;
-    if (!db_->readU32BE(base + cur_.payloadStart + cur_.localLen, cur_.firstOverflow)) {
+    // The rest must fit in the file's pages, which also bounds overflow-chain walks.
+    if (payloadLen - cur_.localLen > static_cast<uint64_t>(db_->pageCount_) * (U - 4)) {
+      return false;
+    }
+    if (cur_.payloadStart + cur_.localLen + 4u > U ||
+        !db_->readU32BE(base + cur_.payloadStart + cur_.localLen, cur_.firstOverflow)) {
       return false;
     }
   }
@@ -469,7 +503,7 @@ bool MiniSqlite::Cursor::parseRecordHeader() {
   }
 
   uint32_t pos = static_cast<uint32_t>(hc);
-  uint32_t bodyOffset = static_cast<uint32_t>(headerLen);  // body starts right after the header
+  uint64_t bodyOffset = headerLen;  // body starts right after the header
   int col = 0;
   while (pos < headerLen && col < MAX_COLUMNS) {
     uint64_t st = 0;
@@ -478,10 +512,16 @@ bool MiniSqlite::Cursor::parseRecordHeader() {
       return false;
     }
     pos += static_cast<uint32_t>(used);
+    const uint64_t size = serialSize(st);
+    // A value past the end of the payload means a corrupt record; the accessors size their
+    // buffers from colSize_, so it must be refused here.
+    if (size > cur_.total - bodyOffset) {
+      return false;
+    }
     serialCode_[col] = static_cast<uint32_t>(st);
-    colOffset_[col] = bodyOffset;
-    colSize_[col] = serialSize(st);
-    bodyOffset += colSize_[col];
+    colOffset_[col] = static_cast<uint32_t>(bodyOffset);
+    colSize_[col] = static_cast<uint32_t>(size);
+    bodyOffset += size;
     col++;
   }
   numCols_ = col;
@@ -519,6 +559,9 @@ bool MiniSqlite::Cursor::readPayload(uint64_t logicalOffset, uint32_t length, ui
   uint64_t ovLogical = logicalOffset - cur_.localLen;  // offset within the overflow region
   uint32_t ovPage = cur_.firstOverflow;
   while (ovPage != 0 && ovLogical >= ovContent) {
+    if (ovPage > db_->pageCount_) {
+      return false;
+    }
     uint32_t nextPage;
     if (!db_->readU32BE(db_->pageBaseOf(ovPage), nextPage)) {
       return false;
@@ -527,6 +570,9 @@ bool MiniSqlite::Cursor::readPayload(uint64_t logicalOffset, uint32_t length, ui
     ovLogical -= ovContent;
   }
   while (remaining > 0 && ovPage != 0) {
+    if (ovPage > db_->pageCount_) {
+      return false;
+    }
     const uint32_t avail = ovContent - static_cast<uint32_t>(ovLogical);
     const uint32_t chunk = std::min(remaining, avail);
     if (!db_->readAt(db_->pageBaseOf(ovPage) + 4 + ovLogical, dest, chunk)) {
@@ -600,6 +646,10 @@ bool MiniSqlite::Cursor::getText(int col, std::string& out) const {
   const uint32_t n = colSize_[col];
   if (n == 0) {
     return true;  // empty string
+  }
+  if (n > MAX_TEXT_BYTES) {
+    LOG_ERR("MINISQL", "text column %d too long (%u bytes)", col, n);
+    return false;
   }
   out.resize(n);
   if (!readPayload(colOffset_[col], n, reinterpret_cast<uint8_t*>(&out[0]))) {

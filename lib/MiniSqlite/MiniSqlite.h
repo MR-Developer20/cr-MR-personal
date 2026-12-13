@@ -28,7 +28,8 @@ class MiniSqlite {
 
   MiniSqlite() = default;
 
-  // Open a .db file and read its header (page size / usable size / text encoding).
+  // Open a .db file and read its header (page size / usable size / text encoding). Refuses a
+  // usable page size below SQLite's minimum.
   bool open(const std::string& path);
   bool isOpen() const { return static_cast<bool>(file_); }
 
@@ -59,7 +60,7 @@ class MiniSqlite {
     // INTEGER PRIMARY KEY columns are stored as NULL in the record; read those via rowid().
     bool getInt(int col, int64_t& out) const;
     // Text column as bytes into `out` (NOT null-terminated content-wise, but std::string adds
-    // its own terminator). Returns false on NULL / non-text / read error.
+    // its own terminator). Returns false on NULL / non-text / read error, or text over 16 KB.
     bool getText(int col, std::string& out) const;
     // Read a text/blob column into a freshly allocated heap buffer, following overflow pages.
     // Returns nullptr on NULL / non-blob-or-text / OOM / read error; sets *size on success.
@@ -98,6 +99,7 @@ class MiniSqlite {
 
     MiniSqlite* db_;
     std::vector<Frame> stack_;
+    uint32_t pagesVisited_ = 0;
     bool ok_ = true;
 
     CellPayload cur_;
@@ -126,5 +128,6 @@ class MiniSqlite {
   HalFile file_;
   uint32_t pageSize_ = 0;
   uint32_t usableSize_ = 0;  // pageSize - per-page reserved bytes
+  uint32_t pageCount_ = 0;   // whole pages in the file
   uint8_t textEncoding_ = 1;
 };
