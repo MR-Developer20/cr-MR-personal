@@ -667,14 +667,14 @@ See [docs/sd-card-fonts.md](./docs/sd-card-fonts.md) for full installation detai
 
 **To-do** shows a checklist kept on the SD card. Press **Confirm** on an item to check or uncheck it. Long items wrap onto a second line and end in "…" if they are longer still.
 
-Items are added, renamed, deleted and ordered in a phone app that implements the [to-do sync protocol](./docs/todo-ble-sync.md); none is included with the firmware. Open the app on your phone, then click the power button on the To-do screen. The sync status is shown above the first item. Holding the power button still puts the device to sleep. The device sends your checkmarks to the app, then replaces its list with the app's list. It keeps the first 50 items and cuts long item text. If it says Bluetooth is busy, wait a moment and try again.
+Items are added, renamed, deleted and ordered in a phone app that implements the [to-do sync protocol](./docs/todo-ble-sync.md); none is included with the firmware. Open the app on your phone, then click the power button on the To-do screen. The sync status is shown above the first item. Holding the power button still puts the device to sleep. The device sends your checkmarks to the app, then replaces its list with the app's list. It keeps the first 50 items and cuts long item text. When the app also serves its time, the sync sets the device clock too. If it says Bluetooth is busy, wait a moment and try again.
 
 ### 3.10 Today
 
 **Today** opens straight to today's daily text. Use the page buttons to turn pages. Press **Back** to see two rows, **Daily text** and **Midweek meeting**; choose **Midweek meeting** for this week's program, and **Back** again to return Home.
 
 - Copy the publications to the SD card, in the root or in a folder directly under it. Daily texts are found by names like `es27_E.jwpub` (`es` and a two-digit year). Meeting workbooks are found by names like `mwb_E_202701.jwpub`. You can keep several years or issues; the date in the name is used to skip files that cannot cover today.
-- The date comes from the device clock and the timezone in **Settings**. If the clock has never been set, the row says so: connect to Wi-Fi to set it. The entry starts with its date, so a wrong clock is easy to spot.
+- The date comes from the device clock and the timezone in **Settings**. The X4 has no clock chip, and its sleep turns the power off, so after a wake its clock resumes from the time it went to sleep. Sync the to-do list with the phone app (or connect to Wi-Fi) to set the current date. If the clock has never been set, the row says so. The entry starts with its date, so a wrong clock is easy to spot.
 - When no file covers today yet, the next entry is shown, with a note at the top.
 - The first time a file is used, it takes a few seconds: its database (about 2 MB for a year of daily texts) is copied to the cache and kept there for later days.
 

@@ -722,7 +722,7 @@ STR_TODAY_NO_ES_FILE: "No es##_E.jwpub found. Copy it to the SD card root or a f
 STR_TODAY_NO_MWB_FILE: "No mwb_E_*.jwpub found. Copy it to the SD card root or a folder."
 STR_TODAY_NO_ENTRY: "Nothing for today in these files"
 STR_TODAY_UNREADABLE: "Could not read the file"
-STR_TODAY_CLOCK_NOT_SET: "Clock not set. Connect to Wi-Fi to set it."
+STR_TODAY_CLOCK_NOT_SET: "Clock not set. Sync to-dos with the phone app, or connect to Wi-Fi."
 STR_TODAY_UPCOMING: "Nothing for today yet. Showing the next entry."
 STR_HOME_SCREEN: "Home Screen"
 STR_HOME_SLOT_ENTRY: "Plugins / OPDS"
