@@ -46,7 +46,8 @@ struct Config {
   RemoteTable remotes[kMaxRemotes] = {};
   uint8_t remoteCount = 0;
   // The keyboard of the typing screen (Where::Typing), chosen apart from the remote and used
-  // whether or not the page turner is enabled. Empty: none.
+  // whether or not the page turner is enabled. Empty: automatic, any bonded device that is neither
+  // the chosen remote nor has a button table.
   char keyboardAddr[18] = "";
   char keyboardName[32] = "";
 };
@@ -226,6 +227,9 @@ enum class Role : uint8_t { PageTurner, Keyboard };
 // Pairs (or connects) this device. It becomes the chosen one of its role only once it links
 // (service()); a pairing that fails leaves the choice as it was.
 bool pair(const char* addr, const char* name, Role role = Role::PageTurner);
+// Chooses an already bonded device for role without linking it; an empty address chooses nothing
+// (automatic, for a keyboard). The caller saves the config.
+void choose(const Peer& peer, Role role);
 // The code a keyboard being paired wants typed on it. True once per request.
 bool takePairingPasskey(uint32_t& passkey);
 // Forgets the bond, its button table and, if it was the chosen remote or keyboard, the choice.
@@ -249,7 +253,7 @@ struct Event {
 bool pollEvent(Event& event);
 
 // --- Typing screen (Where::Typing) -------------------------------------------------
-// The chosen keyboard is connected.
+// The keyboard (Config::keyboardAddr, or the automatic one) is connected.
 bool keyboardLinked();
 // One key press of the linked keyboard: its HID usage and modifiers, and the character it types
 // on a US layout (0 when it types none).

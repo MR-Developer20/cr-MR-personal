@@ -79,6 +79,10 @@ bool popKey(KeyPress& out) {
 bool armBondedReconnect(uint8_t, const char* priorityAddr) {
   return priorityAddr != nullptr && priorityAddr[0] != '\0' && hid().armSelectedPeerReconnect(priorityAddr);
 }
+void loadBonds() {
+  freeink::PairedHidDevice first;
+  hid().firstSavedBond(first);  // loads the whole table
+}
 Peer linked() { return peerOf(hid().connectedAddr(), hid().connectedName()); }
 
 void scan(const uint32_t durationMs) {

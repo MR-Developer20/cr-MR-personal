@@ -64,8 +64,58 @@ TEST_F(TypingTest, ConnectsTheKeyboardWithThePageTurnerOff) {
 TEST_F(TypingTest, StaysOffWithoutAKeyboard) {
   config.enabled = 1;
   config.keyboardAddr[0] = '\0';
+  radio().bonds = {REMOTE};  // the page turner is no keyboard
   pass(Where::Typing);
   EXPECT_EQ(radio().creates, 0u);
+}
+
+TEST_F(TypingTest, PicksABondedKeyboardByItself) {
+  config.keyboardAddr[0] = '\0';
+  pass(Where::Typing);
+  EXPECT_EQ(radio().armedAddr, KEYBOARD);
+  link(KEYBOARD);
+  EXPECT_TRUE(bleturner::keyboardLinked());
+  link(REMOTE);
+  EXPECT_FALSE(bleturner::keyboardLinked());
+}
+
+TEST_F(TypingTest, ADeviceWithAButtonTableIsNotPickedAsKeyboard) {
+  config.keyboardAddr[0] = '\0';
+  config.peerAddr[0] = '\0';
+  ASSERT_NE(bleturner::editableTable(config.remotes, config.remoteCount, REMOTE, ""), nullptr);
+  pass(Where::Typing);
+  EXPECT_EQ(radio().armedAddr, KEYBOARD);
+}
+
+TEST_F(TypingTest, ADroppedKeyboardGetsItsReconnectBeforeTheNextCandidate) {
+  config.keyboardAddr[0] = '\0';
+  config.peerAddr[0] = '\0';
+  pass(Where::Typing);
+  link(KEYBOARD);
+  pass(Where::Typing);
+  radio().connected = false;
+  const unsigned arms = radio().armCalls;
+  pass(Where::Typing);
+  EXPECT_EQ(radio().armCalls, arms);
+  radio().now += 10000;
+  pass(Where::Typing);
+  EXPECT_EQ(radio().armCalls, arms + 1);
+}
+
+TEST_F(TypingTest, TriesEachCandidateInTurnAndThenGivesUp) {
+  config.keyboardAddr[0] = '\0';
+  config.peerAddr[0] = '\0';
+  pass(Where::Typing);
+  EXPECT_EQ(radio().armedAddr, REMOTE);
+  radio().now += 10000;
+  pass(Where::Typing);
+  EXPECT_EQ(radio().armedAddr, KEYBOARD);
+  for (int i = 0; i < 10; ++i) {
+    radio().now += 10000;
+    ++radio().advertisements;  // something is heard, so the idle stop does not end the turns first
+    pass(Where::Typing);
+  }
+  EXPECT_EQ(radio().armCalls, 6u);
 }
 
 TEST_F(TypingTest, TheBookStillConnectsTheRemote) {
@@ -155,6 +205,16 @@ TEST_F(TypingTest, PairingAKeyboardLeavesTheRemoteChosen) {
   EXPECT_STREQ(config.keyboardAddr, KEYBOARD);
   EXPECT_STREQ(config.keyboardName, "Keys");
   EXPECT_STREQ(config.peerAddr, REMOTE);
+
+  // A bonded device is chosen as it is, and a pairing still waiting does not replace it.
+  ASSERT_TRUE(bleturner::pair(KEYBOARD, "Keys", Role::Keyboard));
+  bleturner::choose({"22:22:22:22:22:22", "K2"}, Role::Keyboard);
+  EXPECT_FALSE(bleturner::service());
+  EXPECT_STREQ(config.keyboardAddr, "22:22:22:22:22:22");
+  EXPECT_STREQ(config.keyboardName, "K2");
+  EXPECT_STREQ(config.peerAddr, REMOTE);
+  bleturner::choose({KEYBOARD, "Keys"}, Role::Keyboard);
+  EXPECT_STREQ(config.keyboardName, "Keys");
 
   // Picking the remote again while the keyboard is linked drops the keyboard first.
   radio().connects.clear();

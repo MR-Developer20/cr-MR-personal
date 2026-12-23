@@ -27,10 +27,17 @@ static_assert(std::size(MAP_ACTIONS) == std::size(MAP_LABELS));
 constexpr uint32_t SCAN_MS = 15000;
 constexpr unsigned long CLEAR_HOLD_MS = 700;
 
-// A linked page turner, whose buttons can be mapped; the To-do keyboard may be linked here too.
+// Rows of the keyboard list that choose without pairing: Automatic, and the devices already paired,
+// here or in InkDeck (PAIRED_ROW plus the bond's index).
+constexpr int16_t AUTOMATIC_ROW = 99;
+constexpr int16_t PAIRED_ROW = 100;
+
+// A linked page turner, whose buttons can be mapped; a chosen To-do keyboard may be linked here too.
+// An automatic keyboard is only a guess, so it does not block mapping.
 bool remoteLinked() {
+  const auto& ble = SETTINGS.ble;
   return bleturner::status().connected &&
-         (!bleturner::keyboardLinked() || strcmp(SETTINGS.ble.keyboardAddr, SETTINGS.ble.peerAddr) == 0);
+         (ble.keyboardAddr[0] == '\0' || !bleturner::keyboardLinked() || strcmp(ble.keyboardAddr, ble.peerAddr) == 0);
 }
 }  // namespace
 
@@ -187,7 +194,7 @@ void BleSettingsActivity::refresh() {
       if (!remoteLinked()) mapping.subtitle = tr(STR_BT_CONNECT_REMOTE);
       auto& keyboard = add(tr(STR_BT_TODO_KEYBOARD), static_cast<int16_t>(MenuAction::Keyboard), st.running);
       const auto& ble = SETTINGS.ble;
-      keyboard.subtitle = ble.keyboardAddr[0] == '\0'   ? tr(STR_NOT_SET)
+      keyboard.subtitle = ble.keyboardAddr[0] == '\0'   ? tr(STR_BT_AUTOMATIC)
                           : ble.keyboardName[0] != '\0' ? ble.keyboardName
                                                         : ble.keyboardAddr;
       break;
@@ -196,6 +203,17 @@ void BleSettingsActivity::refresh() {
       const bool forKeyboard = scanRole == bleturner::Role::Keyboard;
       const char* start = forKeyboard ? tr(STR_BT_SCAN_KEYBOARD) : tr(STR_BT_SCAN);
       add(st.scanning ? tr(STR_BT_STOP_SCAN) : start, -1, st.running);
+      // A paired keyboard may link on its own, and then no scan finds it.
+      if (forKeyboard) {
+        auto& automatic = add(tr(STR_BT_AUTOMATIC), AUTOMATIC_ROW);
+        automatic.value = SETTINGS.ble.keyboardAddr[0] == '\0' ? tr(STR_SELECTED) : tr(STR_SELECT);
+        for (uint8_t i = 0; i < bonds; ++i) {
+          const char* addr = bleturner::bond(i).addr;
+          if (strcmp(addr, SETTINGS.ble.peerAddr) == 0) continue;
+          auto& row = add(labels[found + i].c_str(), static_cast<int16_t>(PAIRED_ROW + i));
+          row.value = strcmp(addr, SETTINGS.ble.keyboardAddr) == 0 ? tr(STR_SELECTED) : tr(STR_SELECT);
+        }
+      }
       for (uint8_t i = 0; i < found; ++i) add(labels[i].c_str(), i);
       const char* none = forKeyboard ? tr(STR_BT_NO_KEYBOARDS) : tr(STR_BT_NO_DEVICES);
       if (found == 0) add(st.scanning ? tr(STR_SCANNING) : none, -1, false);
@@ -272,6 +290,14 @@ void BleSettingsActivity::activateIndex(const int index) {
     case View::Scan:
       if (code < 0) {
         bleturner::scan(bleturner::status().scanning ? 0 : SCAN_MS);
+      } else if (code >= AUTOMATIC_ROW) {
+        bleturner::scan(0);
+        const bleturner::Peer none{"", ""};
+        bleturner::choose(code == AUTOMATIC_ROW ? none : bleturner::bond(static_cast<uint8_t>(code - PAIRED_ROW)),
+                          bleturner::Role::Keyboard);
+        SETTINGS.saveToFile();
+        showView(View::Menu);
+        return;
       } else {
         const auto peer = bleturner::found(static_cast<uint8_t>(code));
         const std::string addr = peer.addr;

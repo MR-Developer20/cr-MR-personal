@@ -130,6 +130,7 @@ bool armBondedReconnect(uint8_t policy, const char* addr) {
   theRadio.events.emplace_back("arm");
   return theRadio.armResult;
 }
+void loadBonds() {}
 Peer linked() { return theRadio.connected ? Peer{theRadio.addr.c_str(), theRadio.name.c_str()} : Peer{"", ""}; }
 void scan(const uint32_t durationMs) {
   theRadio.scanMs = durationMs;

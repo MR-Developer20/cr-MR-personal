@@ -53,6 +53,9 @@ void poll();
 bool popRaw(RawEdge& out);
 bool popKey(KeyPress& out);
 bool armBondedReconnect(uint8_t policy, const char* priorityAddr);
+// Reads the bond table from flash, so bondCount() and bond() answer before the stack is up.
+// Only while the stack is down.
+void loadBonds();
 Peer linked();
 // durationMs 0 stops a scan.
 void scan(uint32_t durationMs);

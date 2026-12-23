@@ -219,7 +219,8 @@ void TodoListActivity::stepSync() {
   moveSelectionTo(0);
 }
 
-bool TodoListActivity::wantsKeyboard() const { return SETTINGS.ble.keyboardAddr[0] != '\0' && !syncBusy(); }
+// Whether there is a keyboard to use is bleturner's to decide.
+bool TodoListActivity::wantsKeyboard() const { return !syncBusy(); }
 
 bool TodoListActivity::preventAutoSleep() {
   return syncBusy() || (lastKeyMs != 0 && millis() - lastKeyMs < KEY_ACTIVITY_MS);

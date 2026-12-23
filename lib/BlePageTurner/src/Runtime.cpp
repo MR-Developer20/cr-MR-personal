@@ -33,6 +33,10 @@ constexpr uint32_t kRetryMs = 5000;
 constexpr uint8_t kRetryLimit = 6;
 // How long a starved chapter build waits for a start to settle, and for the radio to stop.
 constexpr uint32_t kBuildReleaseTimeoutMs = 3000;
+// Automatic keyboard with several candidates: how long each is tried, and for how many turns in
+// all before the idle stop takes over.
+constexpr uint32_t kKeyboardTurnMs = 10000;
+constexpr uint8_t kKeyboardTurns = 6;
 
 // One start at a time, across tasks. Written by the starter, read while the start task
 // finishes; the task clears it last.
@@ -62,6 +66,8 @@ struct Visit {
   bool manualConnect = false;
   uint32_t retryAtMs = 0;
   uint8_t retries = 0;
+  uint8_t keyboardTurns = 0;
+  uint32_t keyboardTurnMs = 0;
 };
 Visit visit;
 uint32_t lastCleanupMs = 0;
@@ -96,10 +102,40 @@ void say(const bool error, const char* format, ...) {
   va_end(args);
 }
 
-// The keyboard is used whether or not the page turner is enabled.
-bool enabledFor(const Where where) {
-  return where == Where::Typing ? config->keyboardAddr[0] != '\0' : config->enabled != 0;
+// Whether this device is the typing screen's keyboard: the chosen one, or, when none is chosen,
+// any that is not a page turner.
+bool isKeyboard(const Peer& peer) {
+  if (peer.addr[0] == '\0') return false;
+  if (config->keyboardAddr[0] != '\0') {
+    return strncmp(peer.addr, config->keyboardAddr, sizeof(config->keyboardAddr)) == 0;
+  }
+  return strncmp(peer.addr, config->peerAddr, sizeof(config->peerAddr)) != 0 &&
+         tableFor(config->remotes, config->remoteCount, peer.addr, peer.name) == nullptr;
 }
+
+// How many addresses the typing screen may dial.
+uint8_t keyboardCount() {
+  if (config->keyboardAddr[0] != '\0') return 1;
+  uint8_t count = 0;
+  for (uint8_t i = 0; i < port::bondCount(); ++i) count += isKeyboard(port::bond(i)) ? 1 : 0;
+  return count;
+}
+
+// The address of one of them, turn counting round; "" when there is none.
+const char* keyboardToDial(const uint8_t turn) {
+  if (config->keyboardAddr[0] != '\0') return config->keyboardAddr;
+  const uint8_t count = keyboardCount();
+  if (count == 0) return "";
+  uint8_t skip = turn % count;
+  for (uint8_t i = 0; i < port::bondCount(); ++i) {
+    const Peer peer = port::bond(i);
+    if (isKeyboard(peer) && skip-- == 0) return peer.addr;
+  }
+  return "";
+}
+
+// The keyboard is used whether or not the page turner is enabled.
+bool enabledFor(const Where where) { return where == Where::Typing ? keyboardCount() > 0 : config->enabled != 0; }
 
 RadioInputs inputsFor(const Phase phase, const Scene& s) {
   RadioInputs in{};
@@ -111,7 +147,7 @@ RadioInputs inputsFor(const Phase phase, const Scene& s) {
   in.storageBusy = s.storageBusy;
   in.heldForBuild = heldForBuild.load(std::memory_order_relaxed);
   in.idleStopped = radioIdleStopped.load(std::memory_order_relaxed);
-  in.hasBond = (s.where == Where::Typing ? config->keyboardAddr : config->peerAddr)[0] != '\0';
+  in.hasBond = s.where == Where::Typing ? keyboardCount() > 0 : config->peerAddr[0] != '\0';
   in.linked = true;
   return in;
 }
@@ -302,7 +338,19 @@ bool serveReader() {
 
 void serveTyping() {
   readerStartDeferred.store(false, std::memory_order_relaxed);
-  armReconnectOnce(config->keyboardAddr);
+  if (keyboardCount() <= 1) {
+    armReconnectOnce(keyboardToDial(0));
+  } else if (port::connected()) {
+    // After a drop the SDK plans a reconnect to this one: let it have a turn before the next is tried.
+    visit.keyboardTurns = 1;
+    visit.keyboardTurnMs = port::nowMs();
+  } else if (!port::connecting() && !port::stopping() && visit.keyboardTurns < kKeyboardTurns &&
+             (visit.keyboardTurns == 0 || port::nowMs() - visit.keyboardTurnMs >= kKeyboardTurnMs)) {
+    // Each in turn: the SDK holds one reconnect plan, which disconnect() drops.
+    port::disconnect();
+    port::armBondedReconnect(config->pick, keyboardToDial(visit.keyboardTurns++));
+    visit.keyboardTurnMs = port::nowMs();
+  }
   // The SDK's poll() forgets a held key after 150 ms without a report, for remotes that never
   // send a release (freeink-sdk BleKeyboardHost; recheck after an SDK bump). A keyboard reports the still held key
   // again with the next one, which would then type it twice. Linked, there is nothing else for poll() to do.
@@ -425,6 +473,10 @@ bool tick(const Scene& s) {
   const bool typing = s.where == Where::Typing;
   const bool entered = (reader || typing) && (lastScene.where != s.where || s.visit != lastScene.visit);
   lastScene = s;
+  // The automatic keyboard is picked from the bonds, which the stack reads only when it starts.
+  if (typing && entered && !port::running() && !port::stopping() && !attemptInFlight.load(std::memory_order_acquire)) {
+    port::loadBonds();
+  }
   // Finish a stop in the background without blocking input.
   if (port::stopping() && port::nowMs() - lastCleanupMs >= 250) {
     lastCleanupMs = port::nowMs();
@@ -448,6 +500,7 @@ bool tick(const Scene& s) {
     router = Router();  // the settings screen may have changed the tables meanwhile
     visit.retryAtMs = 0;
     visit.retries = 0;
+    visit.keyboardTurns = 0;
     // The time to link counts from this visit, not from when a radio left up by the last one started.
     idleSinceMs = 0;
     idleClockRunning = false;
@@ -463,6 +516,7 @@ bool tick(const Scene& s) {
       visit.reconnectArmed = false;
       visit.retryAtMs = 0;
       visit.retries = 0;
+      visit.keyboardTurns = 0;
       readerStartDeferred.store(false, std::memory_order_relaxed);
     }
   }
@@ -686,11 +740,17 @@ bool service() {
       strncmp(port::linked().addr, pairing.addr, sizeof(pairing.addr)) != 0) {
     return false;
   }
-  const bool keyboard = pairing.role == Role::Keyboard;
-  memcpy(keyboard ? config->keyboardAddr : config->peerAddr, pairing.addr, sizeof(pairing.addr));
-  memcpy(keyboard ? config->keyboardName : config->peerName, pairing.name, sizeof(pairing.name));
-  pairing = Pairing{};
+  choose(Peer{pairing.addr, pairing.name}, pairing.role);
   return true;
+}
+
+void choose(const Peer& peer, const Role role) {
+  const bool keyboard = role == Role::Keyboard;
+  // strncpy also clears the rest of the old value.
+  strncpy(keyboard ? config->keyboardAddr : config->peerAddr, peer.addr, sizeof(config->peerAddr) - 1);
+  strncpy(keyboard ? config->keyboardName : config->peerName, peer.name, sizeof(config->peerName) - 1);
+  // A pairing still waiting for its link must not replace this choice; peer may point into it.
+  pairing = Pairing{};
 }
 
 void scan(const uint32_t durationMs) { port::scan(durationMs); }
@@ -753,10 +813,7 @@ bool pollEvent(Event& event) {
   return true;
 }
 
-bool keyboardLinked() {
-  return config->keyboardAddr[0] != '\0' && port::connected() &&
-         strncmp(port::linked().addr, config->keyboardAddr, sizeof(config->keyboardAddr)) == 0;
-}
+bool keyboardLinked() { return port::connected() && isKeyboard(port::linked()); }
 
 bool pollKey(TypedKey& key) {
   port::KeyPress press;
