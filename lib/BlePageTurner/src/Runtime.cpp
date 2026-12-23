@@ -746,9 +746,14 @@ bool service() {
 
 void choose(const Peer& peer, const Role role) {
   const bool keyboard = role == Role::Keyboard;
-  // strncpy also clears the rest of the old value.
-  strncpy(keyboard ? config->keyboardAddr : config->peerAddr, peer.addr, sizeof(config->peerAddr) - 1);
-  strncpy(keyboard ? config->keyboardName : config->peerName, peer.name, sizeof(config->peerName) - 1);
+  // Cuts to the field and clears what is left of the old value.
+  const auto set = [](char* field, const size_t size, const char* value) {
+    const size_t length = strnlen(value, size - 1);
+    memcpy(field, value, length);
+    memset(field + length, 0, size - length);
+  };
+  set(keyboard ? config->keyboardAddr : config->peerAddr, sizeof(config->peerAddr), peer.addr);
+  set(keyboard ? config->keyboardName : config->peerName, sizeof(config->peerName), peer.name);
   // A pairing still waiting for its link must not replace this choice; peer may point into it.
   pairing = Pairing{};
 }
