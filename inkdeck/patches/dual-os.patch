@@ -1,0 +1,207 @@
+diff --git a/src/AppState.h b/src/AppState.h
+index dbadd4e..ed9e69c 100644
+--- a/src/AppState.h
++++ b/src/AppState.h
+@@ -21,6 +21,7 @@ enum class AppScreen : uint8_t {
+   Sleep,
+   ConfirmDelete,
+   ConfirmDiscard,
++  SwitchOs,
+ };
+ 
+ enum class NamePurpose : uint8_t {
+diff --git a/src/main.cpp b/src/main.cpp
+index d2f77ff..83f9c76 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -21,6 +21,7 @@
+ 
+ #include "AppState.h"
+ #include "AppSettings.h"
++#include "DualOs.h"
+ #include "InkDeckIcons.h"
+ #include "screens.h"
+ 
+@@ -101,6 +102,8 @@ App::ScreenFn fnFor(AppScreen s) {
+       return confirmDeleteScreen;
+     case AppScreen::ConfirmDiscard:
+       return confirmDiscardScreen;
++    case AppScreen::SwitchOs:
++      return switchOsScreen;
+   }
+   return browserScreen;
+ }
+@@ -239,8 +242,7 @@ void uiDrawHardwareFooter(const char* a, const char* b, const char* c, const cha
+ }
+ 
+ [[noreturn]] void enterDeepSleep() {
+-  BleHid.stopScan();
+-  BleHid.disconnect();
++  BleHid.end(1000);
+   g_state.toast[0] = '\0';
+   g_state.toastUntil = 0;
+   g_state.screen = AppScreen::Sleep;
+@@ -249,7 +251,22 @@ void uiDrawHardwareFooter(const char* a, const char* b, const char* c, const cha
+   g_app->render();
+   display.displayBuffer(EInkDisplay::FULL_REFRESH);
+   display.deepSleep();
+-  freeink::PowerManager::deepSleepUntilPowerButton();
++  SdMan.shutdown();
++  dualos::powerOff();
++}
++
++void uiSwitchOs() {
++  if (!dualos::canSwitch()) return;
++  if (!dualos::switchSlot()) {
++    showToast("Switch failed");
++    return;
++  }
++  display.clearScreen(0xFF);
++  g_app->render();
++  display.displayBuffer(EInkDisplay::HALF_REFRESH);
++  BleHid.end(1000);
++  SdMan.shutdown();
++  ESP.restart();
+ }
+ 
+ bool prepareSleep() {
+@@ -264,21 +281,27 @@ bool prepareSleep() {
+ // Lifecycle
+ // ---------------------------------------------------------------------------
+ void setup() {
++  dualos::latchPower();
+   Serial.begin(115200);
+   delay(50);
+ 
+   const bool isX3 = freeink::selectXteinkDevice();
++  const bool switchChord = dualos::begin(input, isX3);
+ 
+   // X3/X4 share the display SPI bus with the SD card; claim it once (with MISO)
+   // before SD begin, exactly like escape-hatch.
+   SPI.begin(BoardConfig::ACTIVE.display.sclk, BoardConfig::ACTIVE.sd.miso, BoardConfig::ACTIVE.display.mosi,
+             BoardConfig::ACTIVE.display.cs);
+ 
++  // SD first: on the X3 its power switch also frees the display bus lines,
++  // which an unpowered card holds down after sleep.
++  const bool sdOk = SdMan.begin();
++  if (!sdOk) BoardConfig::releaseSdRail();
++
+   if (isX3) display.setDisplayX3();
+   display.begin();
+   delay(50);
+ 
+-  input.begin();
+   input.beginAsync();  // latch presses on a background task across slow refreshes
+ 
+   g_settings.load();
+@@ -292,7 +315,6 @@ void setup() {
+   g_app->render();
+   pushRefresh();
+ 
+-  const bool sdOk = SdMan.begin();
+   BleHid.begin("InkDeck");
+   refreshStatusLabel();
+   g_state.lastConnected = BleHid.isConnected();
+@@ -300,9 +322,10 @@ void setup() {
+   loadDir();
+   // Boot paint: default Full refresh to seed the panel's differential base
+   // (pushRefresh primes a FAST right after). Subsequent transitions are Fast.
+-  g_state.screen = AppScreen::Browser;
+-  g_app->setDevice(deviceFor(AppScreen::Browser));
+-  g_app->setScreen(fnFor(AppScreen::Browser));
++  if (switchChord) dualos::inspectSlot();
++  g_state.screen = switchChord ? AppScreen::SwitchOs : AppScreen::Browser;
++  g_app->setDevice(deviceFor(g_state.screen));
++  g_app->setScreen(fnFor(g_state.screen));
+   if (!sdOk) showToast("SD card not detected");
+ 
+   // Absorb the wake press so holding Power during boot cannot immediately
+@@ -310,6 +333,11 @@ void setup() {
+   freeink::PowerManager::waitForPowerButtonRelease();
+   g_allowSleepAt = millis() + 2000;
+   g_powerSleepArmed = true;
++
++  // A press made while booting must not answer the switch question unseen.
++  uint8_t earlyPress;
++  while (switchChord && input.popPress(earlyPress)) {
++  }
+ }
+ 
+ void loop() {
+diff --git a/src/screens.cpp b/src/screens.cpp
+index 19eb255..808ef7e 100644
+--- a/src/screens.cpp
++++ b/src/screens.cpp
+@@ -1,5 +1,7 @@
+ #include "screens.h"
+ 
++#include "DualOs.h"
++
+ #include <InputManager.h>
+ #include <SDCardManager.h>
+ #include <stdlib.h>
+@@ -17,7 +19,7 @@ static constexpr uint8_t kModAlt = 0x04 | 0x40;    // L/R Alt / Option
+ static constexpr uint8_t kModGui = 0x08 | 0x80;    // L/R Cmd / Win / GUI
+ 
+ static const char* kMenuItems[] = {"New file", "New folder", "Rename", "Delete", "Bluetooth", "Orientation",
+-                                   "Forget HID devices"};
++                                   "Forget HID devices", "Switch to CrossPoint"};
+ static constexpr int kMenuCount = sizeof(kMenuItems) / sizeof(kMenuItems[0]);
+ static const char* kOrientationItems[] = {"Portrait", "Landscape CW", "Inverted", "Landscape CCW"};
+ static constexpr int kOrientationCount = sizeof(kOrientationItems) / sizeof(kOrientationItems[0]);
+@@ -802,6 +804,10 @@ static void uiConfirm() {
+         case 6:
+           forgetAll();
+           break;
++        case 7:
++          dualos::inspectSlot();
++          uiGotoScreen(AppScreen::SwitchOs);
++          break;
+       }
+       break;
+     case AppScreen::NameEntry:
+@@ -816,6 +822,9 @@ static void uiConfirm() {
+     case AppScreen::ConfirmDelete:
+       doDelete();
+       break;
++    case AppScreen::SwitchOs:
++      uiSwitchOs();
++      break;
+     case AppScreen::ConfirmDiscard:
+       loadDir();
+       uiGotoScreen(AppScreen::Browser);
+@@ -853,6 +862,7 @@ static void uiBack() {
+     case AppScreen::Sleep:
+       break;
+     case AppScreen::ConfirmDelete:
++    case AppScreen::SwitchOs:
+       uiGotoScreen(AppScreen::Browser);
+       break;
+     case AppScreen::ConfirmDiscard:
+@@ -1153,3 +1163,8 @@ void confirmDeleteScreen(ScreenT& s, void*) {
+ void confirmDiscardScreen(ScreenT& s, void*) {
+   confirmScreen(s, "Unsaved changes", "Discard changes to this file?\n(Ctrl-S or Save keeps them.)", "Discard");
+ }
++
++void switchOsScreen(ScreenT& s, void*) {
++  confirmScreen(s, dualos::title(), dualos::message(), dualos::canSwitch() ? "Switch" : "");
++  if (toastActive()) s.popup(g_state.toast);
++}
+diff --git a/src/screens.h b/src/screens.h
+index d0cb772..eb2ece2 100644
+--- a/src/screens.h
++++ b/src/screens.h
+@@ -24,6 +24,7 @@ void bluetoothScreen(ScreenT& s, void* user);
+ void sleepScreen(ScreenT& s, void* user);
+ void confirmDeleteScreen(ScreenT& s, void* user);
+ void confirmDiscardScreen(ScreenT& s, void* user);
++void switchOsScreen(ScreenT& s, void* user);
+ 
+ // --- Input (called from the main loop) ---
+ void handleKey(const freeink::KeyEvent& ev);
+@@ -38,4 +39,5 @@ void showToast(const char* msg);  // transient bottom popup message
+ void uiGotoScreen(AppScreen s);    // setScreen + full-refresh invalidate
+ void uiInvalidate(bool full);      // request a re-render
+ void uiApplyOrientation();         // rebuild the UI target after orientation changes
++void uiSwitchOs();                 // restart into the firmware in the other app slot
+ void uiDrawHardwareFooter(const char* a, const char* b, const char* c, const char* d);

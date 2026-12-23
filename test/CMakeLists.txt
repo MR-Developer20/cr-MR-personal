@@ -91,7 +91,6 @@ add_subdirectory(fs_helpers)
 add_subdirectory(http_header)
 add_subdirectory(todo_list)
 add_subdirectory(mini_sqlite)
-add_subdirectory(inkdeck)
 add_subdirectory(jwpub)
 add_subdirectory(txt_to_html)
 

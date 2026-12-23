@@ -2,3 +2,6 @@
 	path = freeink-sdk
 	url = https://github.com/Free-Ink/freeink-sdk.git
 	branch = main
+[submodule "inkdeck/upstream"]
+	path = inkdeck/upstream
+	url = https://github.com/Free-Ink/inkdeck.git

@@ -1,0 +1,32 @@
+diff --git a/src/main.cpp b/src/main.cpp
+index 83f9c76..7320a5a 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -270,7 +270,9 @@ void uiSwitchOs() {
+ }
+ 
+ bool prepareSleep() {
+-  if (g_state.screen == AppScreen::Editor && g_state.doc.dirty() && !g_state.doc.save()) {
++  // The "Unsaved changes" question still holds the note, and sleep clears RAM.
++  const bool noteOpen = g_state.screen == AppScreen::Editor || g_state.screen == AppScreen::ConfirmDiscard;
++  if (noteOpen && g_state.doc.dirty() && !g_state.doc.save()) {
+     showToast("Save failed");
+     return false;
+   }
+diff --git a/src/screens.cpp b/src/screens.cpp
+index 808ef7e..389b4fd 100644
+--- a/src/screens.cpp
++++ b/src/screens.cpp
+@@ -177,7 +177,11 @@ static void browserOpen() {
+   char full[224];
+   joinPath(full, sizeof(full), st.path, label);
+   if (g_state.doc.load(full)) {
+-    if (g_state.doc.truncated()) showToast("File too large; truncated");
++    if (g_state.doc.truncated()) {
++      // Saving a partly loaded file would cut off the rest of it.
++      showToast("File too large to edit");
++      return;
++    }
+     uiGotoScreen(AppScreen::Editor);
+   } else {
+     showToast("Open failed");

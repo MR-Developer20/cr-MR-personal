@@ -38,3 +38,5 @@ lib/EpdFont/scripts/output/
 sdkconfig.sticky
 sdkconfig.x4pro
 flake.*
+# InkDeck sources assembled by inkdeck/scripts/prepare_source.py
+/inkdeck/.generated/
