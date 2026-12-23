@@ -64,13 +64,12 @@ size_t TextBuffer::nextBoundary(size_t pos) const {
 void TextBuffer::erase(const size_t from, const size_t to) {
   memmove(buf_ + from, buf_ + to, len_ - to + 1);
   len_ -= to - from;
+  cur_ = from;
 }
 
 void TextBuffer::backspace() {
   if (cur_ == 0) return;
-  const size_t from = prevBoundary(cur_);
-  erase(from, cur_);
-  cur_ = from;
+  erase(prevBoundary(cur_), cur_);
 }
 
 void TextBuffer::deleteForward() {

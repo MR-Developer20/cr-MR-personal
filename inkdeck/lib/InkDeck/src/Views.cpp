@@ -291,6 +291,21 @@ void drawEditor(DrawTarget& t, const Screen s, const Editor& editor, const Edito
     const bool dimmed = editor.focusMode() && row.lineStart != cursorLine;
     const freeink::ui::FontId font = info.kind == LineKind::Heading ? TextBold : Text;
 
+    // Selected cells are drawn white on black; a selected line end shows as one
+    // more cell, so empty lines in the selection are visible too.
+    const bool selecting = editor.hasSelection();
+    const size_t selFrom = editor.selectionStart();
+    const size_t selTo = editor.selectionEnd();
+    const bool lineEndSelected = selFrom <= row.end && selTo > row.end && row.end < len && text[row.end] == '\n';
+    const size_t from = selFrom > row.start ? selFrom : row.start;
+    const size_t to = selTo < row.end ? selTo : row.end;
+    if (selecting && (from < to || lineEndSelected)) {
+      const size_t firstCol = countCodepoints(text, row.start, from);
+      const size_t cells = (from < to ? countCodepoints(text, from, to) : 0) + (lineEndSelected ? 1 : 0);
+      t.fill(Rect{static_cast<int16_t>(left + firstCol * kCell), y, static_cast<int16_t>(cells * kCell), kLine},
+             Paint::solid(Color::Black));
+    }
+
     // Draw runs of same-colored, non-space characters at their cell, so
     // spacing is exact and no layout pass can collapse spaces.
     size_t i = row.start;
@@ -302,6 +317,7 @@ void drawEditor(DrawTarget& t, const Screen s, const Editor& editor, const Edito
         continue;
       }
       const auto colorAt = [&](const size_t at) {
+        if (selecting && at >= selFrom && at < selTo) return Color::White;
         const bool markup = info.kind == LineKind::Fence || (at >= row.lineStart && at < info.markerEnd) ||
                             isInlineMarker(text, len, at);
         return dimmed || markup ? Color::LightGray : Color::Black;

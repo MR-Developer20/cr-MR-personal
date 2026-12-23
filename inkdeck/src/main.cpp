@@ -85,6 +85,7 @@ std::string openNote;                // path of the note in the editor, inside /
 bool noteOnCard = false;             // false for a new note until its first save
 const char* editorStatus = nullptr;  // footer message that replaces the stats line
 constexpr const char* kSaveFailed = "Could not save to the SD card. Back retries";
+const char* editorNotice = nullptr;  // shown over editorStatus until the next key
 unsigned long lastKeyMs = 0;
 bool pairRequested = false;  // a connect the user started on the Keyboard page  // last keyboard key, to keep slow
                              // refreshes out of typing
@@ -154,6 +155,7 @@ bool translate(const freeink::KeyEvent& ev, inkdeck::Key& key) {
   using freeink::SpecialKey;
   // Left/right Ctrl and GUI (Cmd on Mac keyboards).
   key.command = (ev.mods & 0x99) != 0;
+  key.shift = (ev.mods & 0x22) != 0;
   key.ch = 0;
   switch (ev.special) {
     case SpecialKey::Enter:
@@ -200,9 +202,11 @@ bool translate(const freeink::KeyEvent& ev, inkdeck::Key& key) {
   }
   key.code = Code::Char;
   key.ch = ev.ch;
-  // Some keyboards report no character while Ctrl is held: use the letter key.
+  // Some keyboards report no character while Ctrl is held: use the letter or digit key.
   if (key.ch == 0 && key.command && ev.keycode >= 0x04 && ev.keycode <= 0x1D) {
     key.ch = static_cast<char>('a' + (ev.keycode - 0x04));
+  } else if (key.ch == 0 && key.command && ev.keycode >= 0x1E && ev.keycode <= 0x27) {
+    key.ch = "1234567890"[ev.keycode - 0x1E];
   }
   return key.ch != 0;
 }
@@ -277,6 +281,7 @@ void startEditor() {
   editor.setGeometry(cols, rows);
   editor.reset();
   editorStatus = nullptr;
+  editorNotice = nullptr;
   go(Page::Editor);
 }
 
@@ -317,8 +322,9 @@ bool saveNote() {
   if (!notes::save(openNote, document)) {
     ESP_LOGE(TAG, "Saving %s failed", openNote.c_str());
     lastEditMs = millis();  // autosave retries after the usual pause, not every loop
-    if (editorStatus != kSaveFailed) {
+    if (editorStatus != kSaveFailed || editorNotice != nullptr) {
       editorStatus = kSaveFailed;
+      editorNotice = nullptr;
       needsRender = true;
     }
     return false;
@@ -340,6 +346,10 @@ void closeEditor() {
 }
 
 void editorKey(const inkdeck::Key& key) {
+  if (editorNotice != nullptr) {
+    editorNotice = nullptr;
+    needsRender = true;
+  }
   switch (editor.handle(key)) {
     case inkdeck::EditResult::None:
       return;
@@ -347,7 +357,10 @@ void editorKey(const inkdeck::Key& key) {
       lastEditMs = millis();
       break;
     case inkdeck::EditResult::Full:
-      editorStatus = "The note is full (64 KB)";
+      editorNotice = "No room for that: a note holds up to 64 KB";
+      break;
+    case inkdeck::EditResult::CopyTooLong:
+      editorNotice = "Selection over 8 KB: copy it in parts";
       break;
     case inkdeck::EditResult::Save:
       saveNote();
@@ -731,7 +744,7 @@ void render() {
       break;
     }
     case Page::Editor: {
-      const char* status = editorStatus;
+      const char* status = editorNotice != nullptr ? editorNotice : editorStatus;
       if (status == nullptr && !BleHid.isConnected()) status = "No keyboard: read only. Back closes the note";
       drawEditor(*target, size, editor, EditorChrome{openNote.c_str(), status});
       break;

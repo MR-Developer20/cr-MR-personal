@@ -38,8 +38,9 @@ class TextBuffer {
 
   bool insert(char c) { return insert(&c, 1); }
   bool insert(const char* text, size_t n);
-  void backspace();      // deletes the codepoint before the cursor
-  void deleteForward();  // deletes the codepoint after the cursor
+  void backspace();                    // deletes the codepoint before the cursor
+  void deleteForward();                // deletes the codepoint after the cursor
+  void erase(size_t from, size_t to);  // deletes [from, to), cursor to `from`
   void moveLeft();
   void moveRight();
 
@@ -49,7 +50,6 @@ class TextBuffer {
  private:
   size_t prevBoundary(size_t pos) const;
   size_t nextBoundary(size_t pos) const;
-  void erase(size_t from, size_t to);
   void normalize();
 
   char buf_[kCapacity + 1] = {};
