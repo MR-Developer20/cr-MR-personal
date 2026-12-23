@@ -33,6 +33,10 @@ constexpr uint32_t kRetryMs = 5000;
 constexpr uint8_t kRetryLimit = 6;
 // How long a starved chapter build waits for a start to settle, and for the radio to stop.
 constexpr uint32_t kBuildReleaseTimeoutMs = 3000;
+// Automatic keyboard with several candidates: how long each is tried, and for how many turns in
+// all before the idle stop takes over.
+constexpr uint32_t kKeyboardTurnMs = 10000;
+constexpr uint8_t kKeyboardTurns = 6;
 
 // One start at a time, across tasks. Written by the starter, read while the start task
 // finishes; the task clears it last.
@@ -47,8 +51,9 @@ std::atomic<bool> rearmRequested{false};
 std::atomic<bool> heldForBuild{false};
 bool connectRequested = false;
 std::atomic<Why> startRefusal{Why::Ok};
-// The start in flight was asked for at Home (S3 profile): its heap rules differ. Set by the starter.
-std::atomic<bool> startFromHome{false};
+// The screen the start in flight was asked for from; the heap rules of Home (S3 profile) and Typing
+// differ. Set by the starter.
+std::atomic<Where> startedFrom{Where::Elsewhere};
 // Written by the start (one at a time), read by the main loop once no start is in flight.
 Tracker heapTracker{port::restartMemo()};
 
@@ -61,6 +66,8 @@ struct Visit {
   bool manualConnect = false;
   uint32_t retryAtMs = 0;
   uint8_t retries = 0;
+  uint8_t keyboardTurns = 0;
+  uint32_t keyboardTurnMs = 0;
 };
 Visit visit;
 uint32_t lastCleanupMs = 0;
@@ -75,7 +82,12 @@ Scene lastScene{};
 struct Pairing {
   char addr[sizeof(Config::peerAddr)] = "";
   char name[sizeof(Config::peerName)] = "";
+  Role role = Role::PageTurner;
+  // Another device was linked: dial once its link is down.
+  bool dialLater = false;
 };
+static_assert(sizeof(Config::keyboardAddr) == sizeof(Config::peerAddr));
+static_assert(sizeof(Config::keyboardName) == sizeof(Config::peerName));
 Pairing pairing;
 // The book's link note (nextLinkNote): written on the main loop, read by the render task.
 std::atomic<LinkNote> linkNoteNow{LinkNote::None};
@@ -90,17 +102,52 @@ void say(const bool error, const char* format, ...) {
   va_end(args);
 }
 
+// Whether this device is the typing screen's keyboard: the chosen one, or, when none is chosen,
+// any that is not a page turner.
+bool isKeyboard(const Peer& peer) {
+  if (peer.addr[0] == '\0') return false;
+  if (config->keyboardAddr[0] != '\0') {
+    return strncmp(peer.addr, config->keyboardAddr, sizeof(config->keyboardAddr)) == 0;
+  }
+  return strncmp(peer.addr, config->peerAddr, sizeof(config->peerAddr)) != 0 &&
+         tableFor(config->remotes, config->remoteCount, peer.addr, peer.name) == nullptr;
+}
+
+// How many addresses the typing screen may dial.
+uint8_t keyboardCount() {
+  if (config->keyboardAddr[0] != '\0') return 1;
+  uint8_t count = 0;
+  for (uint8_t i = 0; i < port::bondCount(); ++i) count += isKeyboard(port::bond(i)) ? 1 : 0;
+  return count;
+}
+
+// The address of one of them, turn counting round; "" when there is none.
+const char* keyboardToDial(const uint8_t turn) {
+  if (config->keyboardAddr[0] != '\0') return config->keyboardAddr;
+  const uint8_t count = keyboardCount();
+  if (count == 0) return "";
+  uint8_t skip = turn % count;
+  for (uint8_t i = 0; i < port::bondCount(); ++i) {
+    const Peer peer = port::bond(i);
+    if (isKeyboard(peer) && skip-- == 0) return peer.addr;
+  }
+  return "";
+}
+
+// The keyboard is used whether or not the page turner is enabled.
+bool enabledFor(const Where where) { return where == Where::Typing ? keyboardCount() > 0 : config->enabled != 0; }
+
 RadioInputs inputsFor(const Phase phase, const Scene& s) {
   RadioInputs in{};
   in.phase = phase;
-  in.enabled = config->enabled != 0;
+  in.enabled = enabledFor(s.where);
   in.where = s.where;
   in.pageShown = s.pageShown;
   in.bookIndexing = s.bookIndexing;
   in.storageBusy = s.storageBusy;
   in.heldForBuild = heldForBuild.load(std::memory_order_relaxed);
   in.idleStopped = radioIdleStopped.load(std::memory_order_relaxed);
-  in.hasBond = config->peerAddr[0] != '\0';
+  in.hasBond = s.where == Where::Typing ? keyboardCount() > 0 : config->peerAddr[0] != '\0';
   in.linked = true;
   return in;
 }
@@ -108,7 +155,7 @@ RadioInputs inputsFor(const Phase phase, const Scene& s) {
 RadioInputs heapInputs(const Phase phase, const Heap heap, const bool storageBusy) {
   RadioInputs in{};
   in.phase = phase;
-  in.where = startFromHome.load(std::memory_order_relaxed) ? Where::Home : Where::Elsewhere;
+  in.where = startedFrom.load(std::memory_order_relaxed);
   in.storageBusy = storageBusy;
   in.heap = heap;
   return in;
@@ -169,7 +216,7 @@ bool beginOwned() {
   const Heap after = host->heap();
   const Why started = radioVerdict(heapInputs(Phase::JustStarted, after, host->fileTransferActive()));
   startRefusal.store(started, std::memory_order_relaxed);
-  if (started == Why::HeapInPieces) {
+  if (started == Why::HeapInPieces || started == Why::HeapLow) {
     say(true, "HID begin rolled back (post-init-headroom): free=%zu largest=%zu required_largest=%zu\n",
         after.freeBytes, after.largestBlock, activeProfile().minimumLargest);
     heapTracker.refused(started);
@@ -197,7 +244,7 @@ void finishAttempt(const bool started, const bool reportReaderFailure) {
 }
 
 bool startSync() {
-  startFromHome.store(false, std::memory_order_relaxed);
+  startedFrom.store(Where::Elsewhere, std::memory_order_relaxed);
   radioIdleStopped.store(false, std::memory_order_relaxed);
   readerStartDeferred.store(false, std::memory_order_relaxed);
   bool expected = false;
@@ -229,11 +276,11 @@ void drainRemote() {
   }
 }
 
-// Once per visit: the SDK finds a bonded remote again only after this.
-void armReconnectOnce() {
+// Once per visit: the SDK finds a bonded device again only after this.
+void armReconnectOnce(const char* addr) {
   if (visit.reconnectArmed || port::stopping()) return;
   visit.reconnectArmed = true;
-  if (!port::armBondedReconnect(config->pick, config->peerAddr)) {
+  if (!port::armBondedReconnect(config->pick, addr)) {
     say(false, "Bonded reader reconnect was not armed\n");
   }
 }
@@ -241,7 +288,7 @@ void armReconnectOnce() {
 bool serveReader() {
   bool acted = false;
   readerStartDeferred.store(false, std::memory_order_relaxed);
-  armReconnectOnce();
+  armReconnectOnce(config->peerAddr);
   port::poll();
   // A remote with a table goes by RAW edges: each edge checks at most 8 slots of the linked
   // remote's table, and a button the table does not name falls back to the key mapping.
@@ -287,6 +334,27 @@ bool serveReader() {
     if (host->deliver(a)) acted = true;
   }
   return acted;
+}
+
+void serveTyping() {
+  readerStartDeferred.store(false, std::memory_order_relaxed);
+  if (keyboardCount() <= 1) {
+    armReconnectOnce(keyboardToDial(0));
+  } else if (port::connected()) {
+    // After a drop the SDK plans a reconnect to this one: let it have a turn before the next is tried.
+    visit.keyboardTurns = 1;
+    visit.keyboardTurnMs = port::nowMs();
+  } else if (!port::connecting() && !port::stopping() && visit.keyboardTurns < kKeyboardTurns &&
+             (visit.keyboardTurns == 0 || port::nowMs() - visit.keyboardTurnMs >= kKeyboardTurnMs)) {
+    // Each in turn: the SDK holds one reconnect plan, which disconnect() drops.
+    port::disconnect();
+    port::armBondedReconnect(config->pick, keyboardToDial(visit.keyboardTurns++));
+    visit.keyboardTurnMs = port::nowMs();
+  }
+  // The SDK's poll() forgets a held key after 150 ms without a report, for remotes that never
+  // send a release (freeink-sdk BleKeyboardHost; recheck after an SDK bump). A keyboard reports the still held key
+  // again with the next one, which would then type it twice. Linked, there is nothing else for poll() to do.
+  if (!port::connected()) port::poll();
 }
 
 void stepLinkNote(const bool entered, const bool acknowledged) {
@@ -372,7 +440,7 @@ void resetForTests() {
   heldForBuild.store(false);
   connectRequested = false;
   startRefusal.store(Why::Ok);
-  startFromHome.store(false);
+  startedFrom.store(Where::Elsewhere);
   heapTracker.fragmentedInRow = 0;
   heapTracker.wanted.store(false);
   visit = Visit{};
@@ -401,8 +469,14 @@ void requestConnect() { connectRequested = true; }
 bool tick(const Scene& s) {
   bool acted = false;
   // A book visit starts: the book comes in front, or another visit of it does.
-  const bool entered = s.where == Where::Reader && (lastScene.where != Where::Reader || s.visit != lastScene.visit);
+  const bool reader = s.where == Where::Reader;
+  const bool typing = s.where == Where::Typing;
+  const bool entered = (reader || typing) && (lastScene.where != s.where || s.visit != lastScene.visit);
   lastScene = s;
+  // The automatic keyboard is picked from the bonds, which the stack reads only when it starts.
+  if (typing && entered && !port::running() && !port::stopping() && !attemptInFlight.load(std::memory_order_acquire)) {
+    port::loadBonds();
+  }
   // Finish a stop in the background without blocking input.
   if (port::stopping() && port::nowMs() - lastCleanupMs >= 250) {
     lastCleanupMs = port::nowMs();
@@ -415,10 +489,9 @@ bool tick(const Scene& s) {
     detail::suspend(0);
   }
 
-  const bool reader = s.where == Where::Reader;
   // S3 profile: Home may start the radio too, once its first frame is up and a remote is chosen.
   const bool home = s.where == Where::Home && activeProfile().homeStartLargest != 0;
-  if (!(reader || home) || !config->enabled || s.visit != visit.id) {
+  if (!(reader || home || typing) || !enabledFor(s.where) || s.visit != visit.id) {
     // A build hold belongs to one book visit; the next visit may start the radio again.
     if (s.visit != visit.id) heldForBuild.store(false, std::memory_order_relaxed);
     visit.attempted = false;
@@ -427,6 +500,7 @@ bool tick(const Scene& s) {
     router = Router();  // the settings screen may have changed the tables meanwhile
     visit.retryAtMs = 0;
     visit.retries = 0;
+    visit.keyboardTurns = 0;
     // The time to link counts from this visit, not from when a radio left up by the last one started.
     idleSinceMs = 0;
     idleClockRunning = false;
@@ -434,7 +508,7 @@ bool tick(const Scene& s) {
   visit.id = s.visit;
   const bool requested = connectRequested;
   const bool buildPainted = rearmRequested.exchange(false, std::memory_order_relaxed);
-  if (reader && config->enabled &&
+  if ((reader || typing) && enabledFor(s.where) &&
       radioRearmWanted(radioIdleStopped.load(std::memory_order_relaxed), entered, requested, buildPainted)) {
     radioIdleStopped.store(false, std::memory_order_relaxed);
     if (!attemptInFlight.load(std::memory_order_acquire) && !port::running()) {
@@ -442,6 +516,7 @@ bool tick(const Scene& s) {
       visit.reconnectArmed = false;
       visit.retryAtMs = 0;
       visit.retries = 0;
+      visit.keyboardTurns = 0;
       readerStartDeferred.store(false, std::memory_order_relaxed);
     }
   }
@@ -464,9 +539,9 @@ bool tick(const Scene& s) {
     idleClockRunning = false;
     detail::suspend(0);
   } else {
-    if (reader && visit.attempted && readerStartDeferred.load(std::memory_order_relaxed) && !port::running() &&
-        !attemptInFlight.load(std::memory_order_acquire) && !radioIdleStopped.load(std::memory_order_relaxed) &&
-        visit.retries < kRetryLimit) {
+    if ((reader || typing) && visit.attempted && readerStartDeferred.load(std::memory_order_relaxed) &&
+        !port::running() && !attemptInFlight.load(std::memory_order_acquire) &&
+        !radioIdleStopped.load(std::memory_order_relaxed) && visit.retries < kRetryLimit) {
       if (visit.retryAtMs == 0) {
         visit.retryAtMs = port::nowMs() + kRetryMs;
       } else if (port::nowMs() >= visit.retryAtMs) {
@@ -486,7 +561,7 @@ bool tick(const Scene& s) {
         (port::running() || host->yieldForRadio())) {
       visit.attempted = true;
       if (!port::running()) {
-        startFromHome.store(home, std::memory_order_relaxed);
+        startedFrom.store(reader ? Where::Elsewhere : s.where, std::memory_order_relaxed);
         const bool started = detail::startAsync();
         if (!started) readerStartDeferred.store(true, std::memory_order_relaxed);
         if (started) {
@@ -521,10 +596,11 @@ bool tick(const Scene& s) {
       idleClockRunning = false;
     }
     if (reader && !attemptInFlight.load(std::memory_order_acquire) && port::running()) acted = serveReader();
+    if (typing && !attemptInFlight.load(std::memory_order_acquire) && port::running()) serveTyping();
     // At Home nothing takes a remote's presses; drop them rather than carry them into the next book.
     // The remote links here too, so the book finds it up.
     if (home && !attemptInFlight.load(std::memory_order_acquire) && port::running()) {
-      armReconnectOnce();
+      armReconnectOnce(config->peerAddr);
       port::poll();
       drainRemote();
     }
@@ -656,27 +732,56 @@ bool switchOff() {
 
 bool service() {
   port::poll();
+  if (pairing.dialLater && !port::connected()) {
+    pairing.dialLater = false;
+    if (!port::connect(pairing.addr)) pairing = Pairing{};
+  }
   if (pairing.addr[0] == '\0' || !port::connected() ||
       strncmp(port::linked().addr, pairing.addr, sizeof(pairing.addr)) != 0) {
     return false;
   }
-  memcpy(config->peerAddr, pairing.addr, sizeof(config->peerAddr));
-  memcpy(config->peerName, pairing.name, sizeof(config->peerName));
-  pairing = Pairing{};
+  choose(Peer{pairing.addr, pairing.name}, pairing.role);
   return true;
+}
+
+void choose(const Peer& peer, const Role role) {
+  const bool keyboard = role == Role::Keyboard;
+  // Cuts to the field and clears what is left of the old value.
+  const auto set = [](char* field, const size_t size, const char* value) {
+    const size_t length = strnlen(value, size - 1);
+    memcpy(field, value, length);
+    memset(field + length, 0, size - length);
+  };
+  set(keyboard ? config->keyboardAddr : config->peerAddr, sizeof(config->peerAddr), peer.addr);
+  set(keyboard ? config->keyboardName : config->peerName, sizeof(config->peerName), peer.name);
+  // A pairing still waiting for its link must not replace this choice; peer may point into it.
+  pairing = Pairing{};
 }
 
 void scan(const uint32_t durationMs) { port::scan(durationMs); }
 
-bool pair(const char* addr, const char* name) {
+bool pair(const char* addr, const char* name, const Role role) {
   // Only a candidate until it links: a pairing that fails must not replace a bonded choice with
   // an address the stack cannot reconnect.
   pairing = Pairing{};
-  if (!config->enabled || !switchOn() || !port::connect(addr)) return false;
+  if (!config->enabled || !switchOn()) return false;
+  // The stack holds one link and refuses to dial over it.
+  const bool linked = port::connected();
+  if (linked) {
+    if (strncmp(port::linked().addr, addr, sizeof(pairing.addr)) != 0) {
+      port::disconnect();
+      pairing.dialLater = true;
+    }
+  } else if (!port::connect(addr)) {
+    return false;
+  }
   strncpy(pairing.addr, addr, sizeof(pairing.addr) - 1);
   strncpy(pairing.name, name, sizeof(pairing.name) - 1);
+  pairing.role = role;
   return true;
 }
+
+bool takePairingPasskey(uint32_t& passkey) { return port::takePairingPasskey(passkey); }
 
 bool forget(const char* addr) {
   port::forget(addr);
@@ -686,6 +791,11 @@ bool forget(const char* addr) {
   if (strncmp(config->peerAddr, addr, sizeof(config->peerAddr)) == 0) {
     config->peerAddr[0] = '\0';
     config->peerName[0] = '\0';
+    changed = true;
+  }
+  if (strncmp(config->keyboardAddr, addr, sizeof(config->keyboardAddr)) == 0) {
+    config->keyboardAddr[0] = '\0';
+    config->keyboardName[0] = '\0';
     changed = true;
   }
   return changed;
@@ -706,6 +816,18 @@ bool pollEvent(Event& event) {
   if (!port::popRaw(raw)) return false;
   event = Event{raw.code(), raw.pressed, raw.atMs, raw.wasRest};
   return true;
+}
+
+bool keyboardLinked() { return port::connected() && isKeyboard(port::linked()); }
+
+bool pollKey(TypedKey& key) {
+  port::KeyPress press;
+  while (port::popKey(press)) {
+    if (!press.pressed || !keyboardLinked()) continue;
+    key = TypedKey{press.ch, press.keycode, press.mods};
+    return true;
+  }
+  return false;
 }
 
 #ifdef BLE_PAGE_TURNER_PROBE

@@ -369,6 +369,8 @@ Side buttons, and Taps and gestures where supported by the device. See the
 
 - **Bluetooth Page Turner** (**Settings → Connectivity**): Enable Bluetooth, then open **Scan for Remotes** to connect a page turner. **Paired Remotes** lists saved remotes; selecting a row marked **Forget** removes it. Once connected, open **Map Buttons**, choose a page, chapter, Confirm, Back, reader menu, or clipping action, and press the remote button within 15 seconds. Release the button within 15 seconds: a hold of at least 0.7 seconds is mapped separately from its tap. If the remote never reports a release, learning waits 15 seconds and saves the press as a tap. Hold Confirm on an action, or long-press its row, to clear it. Back cancels learning or returns to the Bluetooth menu. Mapping is optional: without custom mappings, the default remote controls remain available. Each button gesture maps to one action; assigning it again replaces its previous action. Confirm and Back act like the device buttons while reading and in the reader list menu. Next/Previous Page navigate items while a reader menu is open and turn pages when it is closed. Bluetooth can also be toggled from the reader list menu or the toolbar’s **More** menu.
 
+  - **To-do Keyboard**: which keyboard the [To-do list](#39-to-do-list) uses. The default, **Automatic**, uses any paired device that is not your page turner, including a keyboard paired in InkDeck. To pair a new one, put it in pairing mode, enable Bluetooth, open this row and select it; if a number is shown, type it on the keyboard and press Enter. That also selects it. To choose by hand, pick a paired device or **Automatic** in the same list. With several paired devices, **Automatic** tries each in turn for about a minute, and a second page turner (not the one connected last with **Scan for Remotes**) without a button mapping can be mistaken for a keyboard; choose your keyboard by hand then. The keyboard is separate from the page turner, and works in To-do even when Bluetooth is disabled here afterwards. To remove it, enable Bluetooth and select its **Forget** row under **Paired Remotes**; this also removes the pairing in InkDeck.
+
 - **CrossPoint Sync**: Settings for syncing book progress with CrossPoint Sync or a compatible KOSync server. **Smart sync** is the default for new configurations and auto-resolves simple push/pull decisions. Existing credential files retain **Ask every time** when migrated; you can switch Sync Behavior at any time if you prefer manual confirmation.
 
 - **OPDS Servers**: Manage one or more OPDS [(Open Publication Distribution System)](https://en.wikipedia.org/wiki/Open_Publication_Distribution_System) libraries for browsing and downloading books. See [OPDS Servers (Multiple Libraries)](#365-opds-servers-multiple-libraries) below.
@@ -667,7 +669,21 @@ See [docs/sd-card-fonts.md](./docs/sd-card-fonts.md) for full installation detai
 
 **To-do** shows a checklist kept on the SD card. Press **Confirm** on an item to check or uncheck it. Long items wrap onto a second line and end in "…" if they are longer still.
 
-Items are added, renamed, deleted and ordered in a phone app that implements the [to-do sync protocol](./docs/todo-ble-sync.md); none is included with the firmware. Open the app on your phone, then click the power button on the To-do screen. The sync status is shown above the first item. Holding the power button still puts the device to sleep. The device sends your checkmarks to the app, then replaces its list with the app's list. It keeps the first 50 items and cuts long item text. When the app also serves its time, the sync sets the device clock too. If it says Bluetooth is busy, wait a moment and try again.
+Hold **Confirm** on an item (or long-press its row on a touch device) to edit its text with the on-screen keyboard. The done state does not change.
+
+**With a Bluetooth keyboard.** Pair it once, under **Settings → Connectivity → Bluetooth Page Turner → To-do Keyboard** or in InkDeck. It then connects whenever To-do is open. While it is connected, the screen turns to landscape with the front buttons on the right. The upper of the two list buttons moves up.
+
+| Key | On the list | While typing |
+| --- | --- | --- |
+| A letter, number or symbol | Starts a new item | Types it |
+| Enter | Checks or unchecks the item | New item: saves it and starts another; on an empty line, stops. Editing: saves |
+| Right arrow | Edits the item | Moves the cursor |
+| Up / Down, Page Up / Page Down | Move through the list | |
+| Esc | Returns to Home | Discards the text being typed |
+
+While you type, **Confirm** and **Back** on the device act as Enter and Esc, and holding **Confirm** on an item edits it with the Bluetooth keyboard. Only the US keyboard layout is supported, without accented letters. Holding a key does not repeat it. A text is up to 120 bytes and the list up to 50 items. If the keyboard does not connect within about two minutes, the radio turns off to save power; leave To-do and open it again to retry. If a keyboard you were using went to sleep, wake it and press a front button. On some keyboards, media keys (volume, Home, Search) type a stray character; press Esc to discard it.
+
+Items can also be added, and are deleted and ordered, in a phone app that implements the [to-do sync protocol](./docs/todo-ble-sync.md); none is included with the firmware. Open the app on your phone, then click the power button on the To-do screen. The sync status is shown above the first item. Holding the power button still puts the device to sleep. The device sends your checkmarks, new items and edits to the app, then replaces its list with the app's list. It keeps the first 50 items and cuts long item text. When the app also serves its time, the sync sets the device clock too. An older app that cannot receive new items and edits leaves them on the device, and the status says so; if the list is then over 50 items, the last items from the phone are not shown. A connected keyboard disconnects during the sync and comes back after it. If it says Bluetooth is busy, wait a moment and try again.
 
 ### 3.10 Today
 

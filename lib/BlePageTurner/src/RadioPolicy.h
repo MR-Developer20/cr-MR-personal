@@ -91,7 +91,8 @@ struct RadioInputs {
   uint32_t idleMs;    // since a remote was last connected (or the radio came up)
   Heap heap;
   bool connectionBusy = false;
-  bool hasBond = false;  // a remote has been chosen (Config::peerAddr): a book or Home starts the radio only for one
+  // The screen's device has been chosen (Config::peerAddr, or keyboardAddr for Typing): the radio starts only for one.
+  bool hasBond = false;
 };
 
 // The ONE answer to "may the radio be on now". Everything that starts, keeps or stops the
@@ -110,7 +111,7 @@ constexpr Why radioVerdict(const RadioInputs& in, const Profile& profile = activ
         if (!in.pageShown) return Why::PageNotShown;
         return in.idleStopped ? Why::IdleNoLink : Why::Ok;
       }
-      if (in.where != Where::Reader) return Why::NotReading;
+      if (in.where != Where::Reader && in.where != Where::Typing) return Why::NotReading;
       if (!in.hasBond) return Why::NoBond;
       if (!in.pageShown) return Why::PageNotShown;
       // A radio stopped for a starved build waits for the page, not for a key: restarting it
@@ -129,6 +130,7 @@ constexpr Why radioVerdict(const RadioInputs& in, const Profile& profile = activ
         return stackFits && in.heap.largestBlock >= profile.homeStartLargest ? Why::Ok : Why::HeapLow;
       }
       if (stackFits) return Why::Ok;
+      if (in.where == Where::Typing) return Why::HeapLow;  // no restart into the book from there either
       // Enough bytes in total, but no block the stack can take, or too few to leave the reader's
       // block beside the stack: the same verdict the rollback right after the start gave before
       // 07/10/2026, so the restart comes as it did. A heap short in total is not this: a restart
@@ -141,7 +143,8 @@ constexpr Why radioVerdict(const RadioInputs& in, const Profile& profile = activ
       if (in.storageBusy) return Why::StorageBusy;
       // The stack may come up and take the reader's last large block. The check before the start
       // found the bytes, so a stack that leaves no whole block behind split the heap: in pieces.
-      return in.heap.largestBlock >= profile.minimumLargest ? Why::Ok : Why::HeapInPieces;
+      if (in.heap.largestBlock >= profile.minimumLargest) return Why::Ok;
+      return in.where == Where::Typing ? Why::HeapLow : Why::HeapInPieces;
     case Phase::Running:
       if (!in.enabled) return Why::Off;
       if (in.storageBusy) return Why::StorageBusy;

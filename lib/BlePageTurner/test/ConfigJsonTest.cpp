@@ -85,6 +85,20 @@ TEST(BleConfigJsonTest, AFileFromBeforeThePageTurnerKeepsTheDefaultsAndAsksForAS
   EXPECT_EQ(c.remoteCount, 0);
 }
 
+TEST(BleConfigJsonTest, TheKeyboardRoundTripsApartFromTheRemote) {
+  Config c;
+  strcpy(c.peerAddr, "7d:de:5c:bd:ae:ca");
+  strcpy(c.keyboardAddr, "11:22:33:44:55:66");
+  strcpy(c.keyboardName, "Keys");
+  JsonDocument saved;
+  writeJson(c, saved);
+  Config loaded;
+  readJson(loaded, saved.as<JsonVariantConst>());
+  EXPECT_STREQ(loaded.keyboardAddr, "11:22:33:44:55:66");
+  EXPECT_STREQ(loaded.keyboardName, "Keys");
+  EXPECT_STREQ(loaded.peerAddr, "7d:de:5c:bd:ae:ca");
+}
+
 TEST(BleConfigJsonTest, FourRemotesRoundTripThroughTheSettingsFile) {
   Config c;
   const char* addrs[4] = {"11:22:33:44:55:01", "11:22:33:44:55:02", "11:22:33:44:55:03", "11:22:33:44:55:04"};

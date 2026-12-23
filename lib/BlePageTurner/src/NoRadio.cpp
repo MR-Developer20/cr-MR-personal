@@ -21,12 +21,14 @@ void poll() {}
 bool popRaw(RawEdge&) { return false; }
 bool popKey(KeyPress&) { return false; }
 bool armBondedReconnect(uint8_t, const char*) { return false; }
+void loadBonds() {}
 Peer linked() { return {"", ""}; }
 void scan(uint32_t) {}
 bool connect(const char*) { return false; }
 void disconnect() {}
 void forget(const char*) {}
 bool takeConnectFailure(char*, size_t) { return false; }
+bool takePairingPasskey(uint32_t&) { return false; }
 uint8_t bondCount() { return 0; }
 Peer bond(uint8_t) { return {"", ""}; }
 uint8_t foundCount() { return 0; }

@@ -28,6 +28,10 @@ class BleSettingsActivity final : public UiListActivity {
 
   enum class View { Menu, Scan, Paired, Mapping };
   View view = View::Menu;
+  // What a device picked in the Scan view is paired as.
+  bleturner::Role scanRole = bleturner::Role::PageTurner;
+  // The code to type on the keyboard being paired; 0 when none is asked for.
+  uint32_t passkey = 0;
   void onBackButton() override;
   void showView(View target);
   uint32_t signature() const;

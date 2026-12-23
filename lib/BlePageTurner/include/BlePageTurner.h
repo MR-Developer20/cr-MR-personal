@@ -45,6 +45,11 @@ struct Config {
   // Per-remote button tables (BleKeyBinding.h).
   RemoteTable remotes[kMaxRemotes] = {};
   uint8_t remoteCount = 0;
+  // The keyboard of the typing screen (Where::Typing), chosen apart from the remote and used
+  // whether or not the page turner is enabled. Empty: automatic, any bonded device that is neither
+  // the chosen remote nor has a button table.
+  char keyboardAddr[18] = "";
+  char keyboardName[32] = "";
 };
 
 // HID usages of the decoded key path. Keyboard page (0x07): Left 0x50, Right 0x4F, Page Up
@@ -131,7 +136,8 @@ struct Host {
 
 // Home is the first screen after boot with its first frame up; only a build with the S3 profile
 // (RadioPolicy.h) lets the radio start there.
-enum class Where : uint8_t { Elsewhere, Reader, PairingScreen, Home };
+// Typing is a screen that reads the chosen keyboard with pollKey().
+enum class Where : uint8_t { Elsewhere, Reader, PairingScreen, Home, Typing };
 
 // Host -> module, once per main-loop pass.
 struct Scene {
@@ -216,10 +222,17 @@ bool switchOff();
 bool service();
 // Scans for durationMs; 0 stops a scan.
 void scan(uint32_t durationMs);
-// Pairs (or connects) this remote. It becomes the chosen one only once it links (service()); a
-// pairing that fails leaves the choice as it was.
-bool pair(const char* addr, const char* name);
-// Forgets the bond, its button table and, if it was the chosen remote, the choice.
+// What a device is paired as.
+enum class Role : uint8_t { PageTurner, Keyboard };
+// Pairs (or connects) this device. It becomes the chosen one of its role only once it links
+// (service()); a pairing that fails leaves the choice as it was.
+bool pair(const char* addr, const char* name, Role role = Role::PageTurner);
+// Chooses an already bonded device for role without linking it; an empty address chooses nothing
+// (automatic, for a keyboard). The caller saves the config.
+void choose(const Peer& peer, Role role);
+// The code a keyboard being paired wants typed on it. True once per request.
+bool takePairingPasskey(uint32_t& passkey);
+// Forgets the bond, its button table and, if it was the chosen remote or keyboard, the choice.
 // True when the Config changed (the host saves it).
 bool forget(const char* addr);
 uint8_t bondCount();
@@ -238,6 +251,18 @@ struct Event {
   bool wasRest;  // a release showing the press was the remote's rest frame
 };
 bool pollEvent(Event& event);
+
+// --- Typing screen (Where::Typing) -------------------------------------------------
+// The keyboard (Config::keyboardAddr, or the automatic one) is connected.
+bool keyboardLinked();
+// One key press of the linked keyboard: its HID usage and modifiers, and the character it types
+// on a US layout (0 when it types none).
+struct TypedKey {
+  char ch;
+  uint8_t usage;
+  uint8_t mods;
+};
+bool pollKey(TypedKey& key);
 
 // Measurement builds only. The host defines BLE_PAGE_TURNER_PROBE for the injection hook and the
 // radio's heap log lines, BLE_PAGE_TURNER_STACK_PROBE for the start task's stack figure.

@@ -8,6 +8,11 @@
 #include <limits>
 
 bool PersistableStoreBase::writeDocToFile(const char* path, const JsonDocument& doc) {
+  // A document that ran out of memory lacks values, and its short text would replace the file.
+  if (doc.overflowed()) {
+    LOG_ERR("PERSIST", "Out of memory building %s", path);
+    return false;
+  }
   Storage.mkdir("/.crosspoint");
   String json;
   serializeJson(doc, json);

@@ -11,6 +11,13 @@ namespace {
 // multi-byte character that the text cut may split.
 constexpr size_t LINE_KEEP_BYTES = MAX_ID_BYTES + 3 + MAX_TEXT_BYTES + 3;
 constexpr std::string_view HEADER_PREFIX = "CPTODO ";
+// The longest line of an edits message: kind, id, state, text, three tabs and the line break.
+constexpr size_t EDIT_LINE_BYTES = 1 + MAX_ID_BYTES + 1 + MAX_TEXT_BYTES + 4;
+
+const Item* findItem(const std::vector<Item>& items, const std::string_view id) {
+  const auto it = std::find_if(items.begin(), items.end(), [&id](const Item& item) { return item.id == id; });
+  return it == items.end() ? nullptr : &*it;
+}
 
 void dropTrailingCr(std::string& s) {
   if (!s.empty() && s.back() == '\r') s.pop_back();
@@ -22,6 +29,24 @@ bool isValidId(const std::string_view id) {
   return std::all_of(id.begin(), id.end(), [](const char c) {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
   });
+}
+
+bool hasLocalEdits(const std::vector<Item>& items) { return std::any_of(items.begin(), items.end(), hasLocalEdit); }
+
+std::string newItemId(const std::vector<Item>& items, const uint64_t random) {
+  if (random == 0) return {};
+  static constexpr char DIGITS[] = "0123456789abcdef";
+  std::string id(MAX_ID_BYTES, '0');
+  for (size_t i = 0; i < id.size(); ++i) id[i] = DIGITS[(random >> (60 - 4 * i)) & 0xF];
+  if (findItem(items, id)) return {};
+  return id;
+}
+
+void setLocalText(Item& item, const std::string_view text) {
+  const int length = utf8SafeTruncateBuffer(text.data(), static_cast<int>(std::min(text.size(), MAX_TEXT_BYTES)));
+  item.text.assign(text.data(), static_cast<size_t>(length));
+  std::replace_if(
+      item.text.begin(), item.text.end(), [](const char c) { return c == '\t' || c == '\n' || c == '\r'; }, ' ');
 }
 
 bool encodeChanges(const std::vector<Item>& items, size_t& next, const size_t maxBytes, std::string& out) {
@@ -37,6 +62,27 @@ bool encodeChanges(const std::vector<Item>& items, size_t& next, const size_t ma
     out.append(item.id);
     out.push_back('\t');
     out.push_back(item.done ? '1' : '0');
+    out.push_back('\n');
+    any = true;
+  }
+  return any;
+}
+
+bool encodeEdits(const std::vector<Item>& items, size_t& next, const size_t maxBytes, std::string& out) {
+  out.clear();
+  if (maxBytes < HEADER.size() + 1 + EDIT_LINE_BYTES) return false;
+  out.append(HEADER);
+  out.push_back('\n');
+  bool any = false;
+  for (; next < items.size(); ++next) {
+    const Item& item = items[next];
+    if (!hasLocalEdit(item) || !isValidId(item.id)) continue;
+    if (out.size() + EDIT_LINE_BYTES > maxBytes) break;
+    out.append(item.created ? "N\t" : "E\t");
+    out.append(item.id);
+    out.push_back('\t');
+    if (item.created) out.append(item.done ? "1\t" : "0\t");
+    out.append(item.text, 0, MAX_TEXT_BYTES);
     out.push_back('\n');
     any = true;
   }
@@ -126,7 +172,7 @@ void SnapshotParser::parseItemLine() {
   const std::string_view id(line_.data(), idEnd);
   const char state = line_[idEnd + 1];
   if (!isValidId(id) || (state != '0' && state != '1')) return;
-  if (std::any_of(items_.begin(), items_.end(), [&id](const Item& item) { return item.id == id; })) return;
+  if (findItem(items_, id)) return;
   if (items_.size() >= MAX_ITEMS) {
     truncated_ = true;
     return;
@@ -145,9 +191,35 @@ void SnapshotParser::parseItemLine() {
   items_.push_back(std::move(item));
 }
 
-void adoptSnapshot(std::vector<Item>& local, std::vector<Item>&& remote) {
+bool adoptSnapshot(std::vector<Item>& local, std::vector<Item>&& remote, const bool editsSent) {
+  for (Item& item : remote) item.syncedDone = item.done;
+  bool allKept = true;
+  if (!editsSent) {
+    size_t pending = 0;
+    for (Item& item : local) {
+      const auto match =
+          std::find_if(remote.begin(), remote.end(), [&item](const Item& other) { return other.id == item.id; });
+      if (match == remote.end()) {
+        if (item.created) ++pending;
+      } else if (hasLocalEdit(item)) {
+        match->text = std::move(item.text);
+        match->edited = true;
+        item.created = false;
+      }
+    }
+    const size_t room = MAX_ITEMS - std::min(pending, MAX_ITEMS);
+    // Items with a text written here stay: there are never more of both than local held.
+    for (size_t i = remote.size(); i > 0 && remote.size() > room; --i) {
+      if (remote[i - 1].edited) continue;
+      remote.erase(remote.begin() + static_cast<std::ptrdiff_t>(i - 1));
+      allKept = false;
+    }
+    for (Item& item : local) {
+      if (item.created) remote.push_back(std::move(item));
+    }
+  }
   local = std::move(remote);
-  for (Item& item : local) item.syncedDone = item.done;
+  return allKept;
 }
 
 }  // namespace todo

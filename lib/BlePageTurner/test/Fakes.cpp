@@ -130,6 +130,7 @@ bool armBondedReconnect(uint8_t policy, const char* addr) {
   theRadio.events.emplace_back("arm");
   return theRadio.armResult;
 }
+void loadBonds() {}
 Peer linked() { return theRadio.connected ? Peer{theRadio.addr.c_str(), theRadio.name.c_str()} : Peer{"", ""}; }
 void scan(const uint32_t durationMs) {
   theRadio.scanMs = durationMs;
@@ -142,6 +143,7 @@ bool connect(const char* addr) {
 void disconnect() { theRadio.connected = false; }
 void forget(const char* addr) { theRadio.forgotten.emplace_back(addr); }
 bool takeConnectFailure(char*, size_t) { return false; }
+bool takePairingPasskey(uint32_t&) { return false; }
 uint8_t bondCount() { return static_cast<uint8_t>(theRadio.bonds.size()); }
 Peer bond(const uint8_t index) { return {theRadio.bonds[index].c_str(), ""}; }
 uint8_t foundCount() { return 0; }

@@ -462,6 +462,11 @@ bool ActivityManager::isForegroundHomeShown() const {
          paintedVisit.load(std::memory_order_acquire) == screenVisit;
 }
 
+bool ActivityManager::isKeyboardScreenShown() const {
+  return pendingAction == PendingAction::None && currentActivity && currentActivity->wantsKeyboard() &&
+         paintedVisit.load(std::memory_order_acquire) == screenVisit;
+}
+
 bool ActivityManager::remoteShortcut(const bool readerMenu) {
   if (!isForegroundReader()) return false;
   auto* reader = static_cast<ReaderActivity*>(currentActivity.get());

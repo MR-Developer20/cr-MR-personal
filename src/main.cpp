@@ -1034,11 +1034,13 @@ void loop() {
   // Home counts only for builds whose radio may start there (the S3 profile, RadioPolicy.h).
   const bool homeShown = activityManager.isForegroundHomeShown();
   const bool remoteContext = activityManager.isRemoteReaderContext();
+  const bool typing = activityManager.isKeyboardScreenShown();
   scene.where = remoteContext ? bleturner::Where::Reader
+                : typing      ? bleturner::Where::Typing
                 : homeShown   ? bleturner::Where::Home
                               : bleturner::Where::Elsewhere;
   scene.visit = activityManager.visit();
-  scene.pageShown = homeShown || remoteContext;
+  scene.pageShown = homeShown || remoteContext || typing;
   scene.storageBusy = activityManager.requiresExclusiveStorageLoop();
   scene.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
   bool remoteActed = bleturner::tick(scene);
