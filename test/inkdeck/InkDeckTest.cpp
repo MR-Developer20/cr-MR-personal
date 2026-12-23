@@ -43,6 +43,15 @@ std::vector<std::string> rows(const std::string& text, const uint16_t cols) {
 Key chr(const char c) { return Key{Key::Code::Char, c, false}; }
 Key code(const Key::Code c) { return Key{c, 0, false}; }
 Key command(const char c) { return Key{Key::Code::Char, c, true}; }
+Key shifted(const Key::Code c) { return Key{c, 0, false, true}; }
+
+// "[" and "]" mark the selection, "|" the cursor when there is none.
+std::string marked(const Editor& editor) {
+  std::string text = editor.buffer().data();
+  if (!editor.hasSelection()) return text.insert(editor.buffer().cursor(), "|");
+  text.insert(editor.selectionEnd(), "]");
+  return text.insert(editor.selectionStart(), "[");
+}
 
 void type(Editor& editor, const std::string& text) {
   for (const char c : text) editor.handle(c == '\n' ? code(Key::Code::Enter) : chr(c));
@@ -363,13 +372,27 @@ TEST(InkDeckViews, EveryScreenDraws) {
     views::editorGeometry(s, cols, rows);
     editor.setGeometry(cols, rows);
     editor.reset();
-    editor.handle(command('i'));
+    editor.handle(command('w'));
     views::drawEditor(t, s, editor, views::EditorChrome{"A quiet morning.md", nullptr});
   });
 
   render("delete-note", Orientation::LandscapeCounterClockwise, [](auto& t, views::Screen s) {
     const std::string body = std::string(97, 'w') + ".md\n\nThe note is removed from the SD card for good.";
     views::drawMessage(t, s, "Delete this note?", body.c_str(), views::Hints{{"Back", "Delete", "", ""}});
+  });
+
+  render("editor-selection", Orientation::LandscapeCounterClockwise, [](auto& t, views::Screen s) {
+    auto buf = makeBuffer("## Today\n\n- Write the *intro* first\n\nThen a sprint");
+    Editor editor(*buf);
+    uint16_t cols = 0, rows = 0;
+    views::editorGeometry(s, cols, rows);
+    editor.setGeometry(cols, rows);
+    editor.reset();
+    editor.handle(code(Key::Code::Home));
+    editor.handle(code(Key::Code::Right));
+    for (int i = 0; i < 2; ++i) editor.handle(shifted(Key::Code::Up));
+    for (int i = 0; i < 9; ++i) editor.handle(shifted(Key::Code::Right));
+    views::drawEditor(t, s, editor, views::EditorChrome{"Today.md", nullptr});
   });
 
   render("message", Orientation::LandscapeCounterClockwise, [](auto& t, views::Screen s) {
@@ -462,4 +485,170 @@ TEST(InkDeckNameField, StopsAtItsLimitOnACodepointBoundary) {
   EXPECT_EQ(field.size(), NameField::kMaxLength - 1);
   EXPECT_EQ(field.handle(chr('b')), NameField::Result::Changed);
   EXPECT_EQ(field.handle(chr('b')), NameField::Result::None);
+}
+
+TEST(InkDeckEditor, ShiftSelectsAndMovingDropsTheSelection) {
+  auto buf = makeBuffer("one two");
+  Editor editor(*buf);
+  editor.setGeometry(40, 10);
+  editor.reset();
+  for (int i = 0; i < 3; ++i) editor.handle(shifted(Key::Code::Left));
+  EXPECT_EQ(marked(editor), "one [two]");
+  editor.handle(code(Key::Code::Left));
+  EXPECT_EQ(marked(editor), "one |two");
+  editor.handle(shifted(Key::Code::End));
+  EXPECT_EQ(marked(editor), "one [two]");
+  editor.handle(code(Key::Code::Right));
+  EXPECT_EQ(marked(editor), "one two|");
+  editor.handle(shifted(Key::Code::Left));
+  editor.handle(shifted(Key::Code::Right));  // back where it started: nothing selected
+  type(editor, "!?");
+  EXPECT_EQ(marked(editor), "one two!?|");
+  EXPECT_FALSE(editor.handle(shifted(Key::Code::Home)) == EditResult::Changed);
+  editor.handle(code(Key::Code::PageDown));
+  EXPECT_FALSE(editor.hasSelection());
+}
+
+TEST(InkDeckEditor, TypingAndDeletingReplaceTheSelection) {
+  auto buf = makeBuffer("one");
+  Editor editor(*buf);
+  editor.setGeometry(40, 10);
+  editor.reset();
+  editor.handle(shifted(Key::Code::Left));
+  editor.handle(chr('x'));  // same length as before, still an edit
+  EXPECT_EQ(marked(editor), "onx|");
+  EXPECT_TRUE(editor.dirty());
+  editor.handle(command('a'));
+  EXPECT_EQ(marked(editor), "[onx]");
+  editor.handle(code(Key::Code::Enter));
+  EXPECT_EQ(marked(editor), "\n|");
+  editor.handle(command('a'));
+  EXPECT_EQ(editor.handle(code(Key::Code::Delete)), EditResult::Changed);
+  EXPECT_EQ(marked(editor), "|");
+}
+
+TEST(InkDeckEditor, CopiesCutsAndPastesBetweenNotes) {
+  auto buf = makeBuffer("one two");
+  Editor editor(*buf);
+  editor.setGeometry(40, 10);
+  editor.reset();
+  EXPECT_EQ(editor.handle(command('v')), EditResult::None);  // nothing copied yet
+  EXPECT_EQ(editor.handle(command('x')), EditResult::None);  // nothing selected
+  for (int i = 0; i < 4; ++i) editor.handle(shifted(Key::Code::Left));
+  EXPECT_EQ(editor.handle(command('c')), EditResult::None);
+  EXPECT_FALSE(editor.dirty());
+  EXPECT_EQ(marked(editor), "one[ two]");
+  EXPECT_EQ(editor.handle(command('x')), EditResult::Changed);
+  EXPECT_TRUE(editor.dirty());
+  buf->assign("next", 4);
+  editor.reset();
+  editor.handle(command('v'));
+  editor.handle(command('V'));
+  EXPECT_EQ(marked(editor), "next two two|");
+}
+
+TEST(InkDeckEditor, ClipboardAndCapacityLimitsChangeNothing) {
+  auto buf = makeBuffer(std::string(Editor::kClipCapacity + 1, 'a'));
+  Editor editor(*buf);
+  editor.setGeometry(40, 10);
+  editor.reset();
+  editor.handle(command('a'));
+  EXPECT_EQ(editor.handle(command('x')), EditResult::CopyTooLong);
+  EXPECT_EQ(buf->size(), Editor::kClipCapacity + 1);
+  editor.handle(shifted(Key::Code::Left));
+  EXPECT_EQ(editor.handle(command('c')), EditResult::None);  // exactly the limit
+
+  const std::string full(TextBuffer::kCapacity, 'b');
+  buf->assign(full.data(), full.size());
+  editor.reset();
+  editor.handle(shifted(Key::Code::Left));
+  EXPECT_EQ(editor.handle(command('v')), EditResult::Full);
+  EXPECT_EQ(buf->size(), TextBuffer::kCapacity);
+  EXPECT_EQ(buf->data()[TextBuffer::kCapacity - 1], 'b');
+  EXPECT_EQ(editor.handle(command('b')), EditResult::Full);
+  EXPECT_FALSE(editor.dirty());
+}
+
+TEST(InkDeckEditor, BoldAndItalicToggleOnTheirOwn) {
+  auto buf = makeBuffer("a word ");
+  Editor editor(*buf);
+  editor.setGeometry(40, 10);
+  editor.reset();
+  for (int i = 0; i < 6; ++i) editor.handle(shifted(Key::Code::Left));
+  editor.handle(command('b'));
+  EXPECT_EQ(marked(editor), "a **[word]** ");  // the spaces stay outside
+  editor.handle(command('i'));
+  EXPECT_EQ(marked(editor), "a ***[word]*** ");
+  editor.handle(command('b'));
+  EXPECT_EQ(marked(editor), "a *[word]* ");
+  editor.handle(command('a'));
+  editor.handle(code(Key::Code::Right));
+  for (int i = 0; i < 7; ++i) editor.handle(shifted(Key::Code::Left));
+  EXPECT_EQ(marked(editor), "a [*word* ]");  // stars inside the selection count too
+  editor.handle(command('i'));
+  EXPECT_EQ(marked(editor), "a [word] ");
+}
+
+TEST(InkDeckEditor, EmphasisWhileTyping) {
+  auto buf = makeBuffer();
+  Editor editor(*buf);
+  editor.setGeometry(40, 10);
+  type(editor, "a ");
+  editor.handle(command('b'));
+  EXPECT_EQ(marked(editor), "a **|**");
+  type(editor, "b");
+  editor.handle(command('b'));  // at its end: step out
+  type(editor, " c ");
+  EXPECT_EQ(marked(editor), "a **b** c |");
+  editor.handle(command('i'));
+  editor.handle(command('i'));  // an empty pair goes away
+  EXPECT_EQ(marked(editor), "a **b** c |");
+}
+
+TEST(InkDeckEditor, HeadingsSwitchAndToggle) {
+  auto buf = makeBuffer("intro\nPlan");
+  Editor editor(*buf);
+  editor.setGeometry(40, 10);
+  editor.reset();
+  editor.handle(command('2'));
+  EXPECT_EQ(marked(editor), "intro\n## Plan|");
+  editor.handle(command('3'));
+  EXPECT_EQ(marked(editor), "intro\n### Plan|");
+  editor.handle(command('3'));
+  EXPECT_EQ(marked(editor), "intro\nPlan|");
+  EXPECT_EQ(editor.handle(command('0')), EditResult::None);
+  editor.handle(command('1'));
+  editor.handle(code(Key::Code::Home));
+  editor.handle(command('0'));
+  EXPECT_EQ(marked(editor), "intro\n|Plan");
+}
+
+TEST(InkDeckEditor, LettingGoOfCtrlFirstDoesNotTypeOverTheSelection) {
+  auto buf = makeBuffer("one");
+  Editor editor(*buf);
+  editor.setGeometry(40, 10);
+  editor.reset();
+  editor.handle(command('a'));
+  EXPECT_EQ(editor.handle(chr('a')), EditResult::None);  // A still down, Ctrl already up
+  EXPECT_EQ(marked(editor), "[one]");
+  editor.handle(command('c'));
+  editor.handle(chr('c'));
+  editor.handle(chr('c'));  // only the first one is a leftover
+  EXPECT_EQ(marked(editor), "c|");
+  editor.handle(command('b'));
+  editor.handle(chr('b'));  // nothing selected: typing after Ctrl+B
+  EXPECT_EQ(marked(editor), "c**b|**");
+}
+
+TEST(InkDeckEditor, EnterOverASelectionInAFullNoteIsSaved) {
+  std::string text(TextBuffer::kCapacity, 'x');
+  text.replace(text.size() - 5, 5, "\n- ab");
+  auto buf = makeBuffer(text);
+  Editor editor(*buf);
+  editor.setGeometry(40, 10);
+  editor.reset();
+  editor.handle(shifted(Key::Code::Left));
+  EXPECT_EQ(editor.handle(code(Key::Code::Enter)), EditResult::Full);  // no room for the "- "
+  EXPECT_EQ(buf->size(), TextBuffer::kCapacity);
+  EXPECT_TRUE(editor.dirty());
 }

@@ -64,7 +64,12 @@ close them or the device sleeps.
 | Enter in a list or quote | Continues it; Enter on an empty item ends it |
 | Ctrl/Cmd+S | Save now |
 | Ctrl/Cmd+D | Focus mode on or off: dims every paragraph but the current one |
-| Ctrl/Cmd+I | Show or hide the file name and word count |
+| Ctrl/Cmd+W | Show or hide the file name and word count |
+| Shift with a key that moves | Select |
+| Ctrl/Cmd+A | Select all |
+| Ctrl/Cmd+C, X, V | Copy, cut, paste; also from one note to another, up to 8 KB, until the device sleeps |
+| Ctrl/Cmd+B, Ctrl/Cmd+I | Bold, italic (puts `**` or `*` around the text): the selection, or what you type next; again to undo or step out |
+| Ctrl/Cmd+1, 2, 3 | Heading of that level; again, or Ctrl/Cmd+0, for a plain line |
 | Esc | Save and close |
 | Ctrl/Cmd+N (in the note list) | New note |
 
@@ -97,8 +102,9 @@ host tests in `test/inkdeck/` cover them. Set `INKDECK_PREVIEW_DIR` when running
 `InkDeckTest` to write a PBM image of every screen.
 
 Memory: the note buffer is a fixed 64 KB array (`TextBuffer`), the only large
-allocation. Layout is recomputed from the whole text on every key press instead
-of being cached; this has not been timed on the device yet.
+allocation; the clipboard is a fixed 8 KB (`Editor`). Layout is recomputed from
+the whole text on every key press instead of being cached; this has not been
+timed on the device yet.
 
 The fonts in `lib/InkDeck/src/fonts/` are bitmaps generated from IBM Plex Mono
 (SIL Open Font License, see `licenses/`) by `tools/gen_fonts.sh`.
