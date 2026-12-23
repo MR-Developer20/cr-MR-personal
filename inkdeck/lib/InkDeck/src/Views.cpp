@@ -7,6 +7,7 @@
 
 #include "Editor.h"
 #include "Markdown.h"
+#include "NameField.h"
 #include "TextLayout.h"
 #include "Timer.h"
 #include "fonts/InkDigits132Font.h"
@@ -200,9 +201,9 @@ void drawTimerFinished(DrawTarget& t, const Screen s, const Timer& timer) {
         style(Small, Color::White, TextAlign::Center));
 }
 
-void drawNoteList(DrawTarget& t, const Screen s, const char* const* names, const size_t count, const size_t selected,
-                  const char* footer) {
-  label(t, kMargin + 16, 24, static_cast<int16_t>(s.width - 2 * kMargin), "Notes", style(Title));
+void drawNoteList(DrawTarget& t, const Screen s, const char* title, const char* const* names, const size_t count,
+                  const size_t selected, const char* footer) {
+  label(t, kMargin + 16, 24, static_cast<int16_t>(s.width - 2 * kMargin), title, style(Title));
   constexpr int16_t top = 92;
   constexpr int16_t rowHeight = 40;
   const int16_t width = static_cast<int16_t>(s.width - 2 * kMargin);
@@ -219,6 +220,38 @@ void drawNoteList(DrawTarget& t, const Screen s, const char* const* names, const
   if (footer != nullptr) {
     label(t, kMargin + 16, static_cast<int16_t>(s.height - 36), static_cast<int16_t>(width - 32), footer, style(Small));
   }
+}
+
+void drawNameEntry(DrawTarget& t, const Screen s, const char* title, const NameField& field, const char* status,
+                   const Hints& hints) {
+  drawTitle(t, s, title);
+  const Rect box{kMargin, 108, contentWidth(s), 52};
+  t.stroke(box, Paint::solid(Color::Black), 2);
+
+  // One character per cell, scrolled so the cursor stays in the box.
+  const char* text = field.text();
+  const int16_t left = static_cast<int16_t>(box.x + 14);
+  const size_t cols = static_cast<size_t>((box.width - 28) / kCell);
+  const size_t cursorCol = countCodepoints(text, 0, field.cursor());
+  const size_t firstCol = cursorCol > cols ? cursorCol - cols : 0;
+  const int16_t y = static_cast<int16_t>(box.y + (box.height - t.lineHeight(Text)) / 2);
+  size_t i = offsetForColumn(text, 0, field.size(), firstCol);
+  for (size_t col = 0; col < cols && i < field.size(); ++col) {
+    char cell[5];
+    size_t n = 0;
+    do {
+      if (n + 1 < sizeof(cell)) cell[n++] = text[i];
+      ++i;
+    } while (i < field.size() && isContinuation(text[i]));
+    cell[n] = '\0';
+    label(t, static_cast<int16_t>(left + col * kCell), y, 2 * kCell, cell, style(Text));
+  }
+  const int16_t cursorX = static_cast<int16_t>(left + (cursorCol - firstCol) * kCell - 1);
+  t.fill(Rect{cursorX, static_cast<int16_t>(box.y + 10), 2, static_cast<int16_t>(box.height - 20)},
+         Paint::solid(Color::Black));
+
+  label(t, kMargin, static_cast<int16_t>(box.y + box.height + 20), contentWidth(s), status, style(Small));
+  drawHints(t, s, hints);
 }
 
 void editorGeometry(const Screen s, uint16_t& cols, uint16_t& rows) {
@@ -302,8 +335,9 @@ void drawEditor(DrawTarget& t, const Screen s, const Editor& editor, const Edito
   const char* footer = chrome.status;
   if (footer == nullptr && editor.showStats()) {
     const size_t words = buf.wordCount();
-    snprintf(line, sizeof(line), "%s  -  %lu word%s", chrome.fileName ? chrome.fileName : "",
-             static_cast<unsigned long>(words), words == 1 ? "" : "s");
+    // The count first: a long folder and file name is cut off at its end.
+    snprintf(line, sizeof(line), "%lu word%s  -  %s", static_cast<unsigned long>(words), words == 1 ? "" : "s",
+             chrome.fileName ? chrome.fileName : "");
     footer = line;
   }
   if (footer != nullptr) {

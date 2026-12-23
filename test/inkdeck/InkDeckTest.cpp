@@ -9,6 +9,7 @@
 
 #include "Editor.h"
 #include "Markdown.h"
+#include "NameField.h"
 #include "TextBuffer.h"
 #include "TextLayout.h"
 #include "Timer.h"
@@ -17,6 +18,7 @@
 using inkdeck::Editor;
 using inkdeck::EditResult;
 using inkdeck::Key;
+using inkdeck::NameField;
 using inkdeck::TextBuffer;
 using inkdeck::Timer;
 
@@ -325,7 +327,30 @@ TEST(InkDeckViews, EveryScreenDraws) {
 
   render("notes", Orientation::LandscapeCounterClockwise, [](auto& t, views::Screen s) {
     const char* names[] = {"Ideas.md", "Journal.md", "Note 1.md"};
-    views::drawNoteList(t, s, names, 3, 1, "Up / Down choose  -  Enter open  -  Esc home  -  Keyboard: K3");
+    views::drawNoteList(t, s, "Notes", names, 3, 1, "Hold Confirm: options  -  No keyboard: notes are read only");
+  });
+
+  render("notes-folders", Orientation::LandscapeCounterClockwise, [](auto& t, views::Screen s) {
+    const char* names[] = {"Ideas/", "Talks/", "Journal.md", "Note 1.md"};
+    views::drawNoteList(t, s, "Notes", names, 4, 3, "Enter open  -  Tab options  -  Esc back  -  Keychron K3");
+  });
+
+  render("note-options", Orientation::LandscapeCounterClockwise, [](auto& t, views::Screen s) {
+    const views::MenuItem items[] = {
+        {"Rename", nullptr}, {"Move", nullptr}, {"Delete", nullptr}, {"New folder", nullptr}};
+    views::drawMenu(t, s, "Options", "Journal.md", items, 4, 0, views::Hints{{"Back", "Select", "Down", "Up"}});
+  });
+
+  render("name-entry", Orientation::LandscapeCounterClockwise, [](auto& t, views::Screen s) {
+    NameField field;
+    field.set("Morning  journal");
+    views::drawNameEntry(t, s, "Rename", field, "That name is already taken", views::Hints{{"Cancel", "Save", "", ""}});
+  });
+
+  render("name-entry-long", Orientation::LandscapeCounterClockwise, [](auto& t, views::Screen s) {
+    NameField field;
+    field.set(std::string(60, 'a') + " the end");
+    views::drawNameEntry(t, s, "Rename", field, "", views::Hints{{"Cancel", "Save", "", ""}});
   });
 
   render("editor", Orientation::LandscapeCounterClockwise, [](auto& t, views::Screen s) {
@@ -340,6 +365,11 @@ TEST(InkDeckViews, EveryScreenDraws) {
     editor.reset();
     editor.handle(command('i'));
     views::drawEditor(t, s, editor, views::EditorChrome{"A quiet morning.md", nullptr});
+  });
+
+  render("delete-note", Orientation::LandscapeCounterClockwise, [](auto& t, views::Screen s) {
+    const std::string body = std::string(97, 'w') + ".md\n\nThe note is removed from the SD card for good.";
+    views::drawMessage(t, s, "Delete this note?", body.c_str(), views::Hints{{"Back", "Delete", "", ""}});
   });
 
   render("message", Orientation::LandscapeCounterClockwise, [](auto& t, views::Screen s) {
@@ -396,4 +426,40 @@ TEST(InkDeckEditor, MalformedUtf8DrawsWithoutOverrun) {
   inkdeck::views::drawEditor(target, inkdeck::views::Screen{800, 480}, editor,
                              inkdeck::views::EditorChrome{"x.md", nullptr});
   SUCCEED();
+}
+
+TEST(InkDeckNameField, TypesEditsAndSubmits) {
+  NameField field;
+  field.set("caf\xC3\xA9");
+  EXPECT_EQ(field.handle(code(Key::Code::Backspace)), NameField::Result::Changed);  // the whole "\xC3\xA9"
+  field.handle(chr('e'));
+  field.handle(code(Key::Code::Home));
+  field.handle(chr('a'));
+  field.handle(chr(' '));
+  EXPECT_STREQ(field.text(), "a cafe");
+  field.handle(code(Key::Code::Delete));
+  EXPECT_STREQ(field.text(), "a afe");
+  EXPECT_EQ(field.handle(code(Key::Code::Enter)), NameField::Result::Submit);
+  EXPECT_EQ(field.handle(code(Key::Code::Escape)), NameField::Result::Cancel);
+  field.handle(code(Key::Code::Home));
+  EXPECT_EQ(field.handle(code(Key::Code::Backspace)), NameField::Result::None);
+  EXPECT_EQ(field.handle(code(Key::Code::Left)), NameField::Result::None);
+}
+
+TEST(InkDeckNameField, KeepsNamesTheCardAccepts) {
+  NameField field;
+  field.set("");
+  for (const char c : std::string(" .a/b\\c:d*e?f\"g<h>i|j. ")) field.handle(chr(c));
+  EXPECT_EQ(field.cleaned(), "abcdefghij");
+  EXPECT_EQ(field.handle(command('n')), NameField::Result::None);
+  field.set("...");
+  EXPECT_EQ(field.cleaned(), "");
+}
+
+TEST(InkDeckNameField, StopsAtItsLimitOnACodepointBoundary) {
+  NameField field;
+  field.set(std::string(NameField::kMaxLength - 1, 'a') + "\xC3\xA9");
+  EXPECT_EQ(field.size(), NameField::kMaxLength - 1);
+  EXPECT_EQ(field.handle(chr('b')), NameField::Result::Changed);
+  EXPECT_EQ(field.handle(chr('b')), NameField::Result::None);
 }
