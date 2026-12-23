@@ -70,6 +70,7 @@ bool popKey(KeyPress& out) {
   out.keycode = ev.keycode;
   out.mods = ev.mods;
   out.pressed = ev.pressed;
+  out.ch = ev.ch;
   return true;
 }
 
@@ -92,6 +93,7 @@ bool connect(const char* addr) { return hid().connect(addr); }
 void disconnect() { hid().disconnect(); }
 void forget(const char* addr) { hid().forget(addr); }
 bool takeConnectFailure(char* out, const size_t outLen) { return hid().takeConnectFailure(out, outLen); }
+bool takePairingPasskey(uint32_t& out) { return hid().takePairingPasskey(out); }
 uint8_t bondCount() { return hid().pairedCount(); }
 Peer bond(const uint8_t index) { return peerOf(hid().paired(index).addr, hid().paired(index).name); }
 uint8_t foundCount() { return hid().deviceCount(); }

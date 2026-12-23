@@ -1,6 +1,8 @@
 add_executable(TodoListTest
   TodoListTest.cpp
+  TodoEditorTest.cpp
   ${REPO_ROOT}/lib/TodoList/TodoList.cpp
+  ${REPO_ROOT}/lib/TodoList/TodoEditor.cpp
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp
 )
 

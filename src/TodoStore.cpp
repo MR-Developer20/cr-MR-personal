@@ -13,6 +13,8 @@ void TodoStore::toJson(JsonDocument& doc) const {
     obj["text"] = item.text;
     obj["done"] = item.done;
     obj["syncedDone"] = item.syncedDone;
+    if (item.created) obj["created"] = true;
+    if (item.edited) obj["edited"] = true;
   }
 }
 
@@ -29,6 +31,8 @@ bool TodoStore::fromJson(JsonVariantConst doc) {
     item.text = obj["text"] | "";
     item.done = obj["done"] | false;
     item.syncedDone = obj["syncedDone"] | item.done;
+    item.created = obj["created"] | false;
+    item.edited = obj["edited"] | false;
     items.push_back(std::move(item));
   }
   LOG_DBG("TODO", "Loaded %zu to-do items", items.size());

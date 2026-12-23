@@ -7,10 +7,10 @@
 #include "BlePageTurner.h"
 
 // The page turner's settings in the host's settings.json, under the keys blePageTurnerEnabled,
-// blePick, blePeerAddr, blePeerName, blePrevKeyUsage, bleNextKeyUsage and bleRemotes (an array of at
-// most 4 {addr, binds[<= 8]}). Files written before these keys load unchanged. Inline: the
-// host's own settings code is the one caller, and compiled there the JSON helpers inline as
-// they did before this moved into the module.
+// blePick, blePeerAddr, blePeerName, blePrevKeyUsage, bleNextKeyUsage, bleKeyboardAddr, bleKeyboardName
+// and bleRemotes (an array of at most 4 {addr, binds[<= 8]}). Files written before these keys load unchanged. Inline:
+// the host's own settings code is the one caller, and compiled there the JSON helpers inline as they did before this
+// moved into the module.
 namespace bleturner {
 namespace detail {
 inline void copyField(char* dest, const char* src, const size_t maxLen) {
@@ -26,6 +26,10 @@ inline void writeJson(const Config& config, JsonDocument& doc) {
   doc["blePeerName"] = config.peerName;
   doc["blePrevKeyUsage"] = config.prevKeyUsage;
   doc["bleNextKeyUsage"] = config.nextKeyUsage;
+  if (config.keyboardAddr[0] != '\0') {
+    doc["bleKeyboardAddr"] = config.keyboardAddr;
+    doc["bleKeyboardName"] = config.keyboardName;
+  }
   // One entry per remote: its address and its 32-bit slots. An empty table is written too:
   // the user cleared it, and the built-in default must not come back.
   if (config.remoteCount > 0) {
@@ -51,6 +55,8 @@ inline bool readJson(Config& config, JsonVariantConst doc) {
   detail::copyField(config.peerName, doc["blePeerName"] | "", sizeof(config.peerName));
   config.prevKeyUsage = doc["blePrevKeyUsage"] | uint8_t{0};
   config.nextKeyUsage = doc["bleNextKeyUsage"] | uint8_t{0};
+  detail::copyField(config.keyboardAddr, doc["bleKeyboardAddr"] | "", sizeof(config.keyboardAddr));
+  detail::copyField(config.keyboardName, doc["bleKeyboardName"] | "", sizeof(config.keyboardName));
   config.remoteCount = 0;
   for (const JsonObjectConst r : doc["bleRemotes"].as<JsonArrayConst>()) {
     if (config.remoteCount >= kMaxRemotes) break;

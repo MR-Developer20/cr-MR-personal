@@ -32,6 +32,7 @@ struct KeyPress {
   uint8_t keycode = 0;
   uint8_t mods = 0;
   bool pressed = true;
+  char ch = 0;
 };
 
 bool compiledIn();
@@ -59,6 +60,7 @@ bool connect(const char* addr);
 void disconnect();
 void forget(const char* addr);
 bool takeConnectFailure(char* out, size_t outLen);
+bool takePairingPasskey(uint32_t& out);
 uint8_t bondCount();
 Peer bond(uint8_t index);
 uint8_t foundCount();

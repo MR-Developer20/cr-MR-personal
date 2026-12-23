@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -27,17 +28,32 @@ struct Item {
   bool done = false;
   // State at the last successful sync; a difference is a change made on the device.
   bool syncedDone = false;
+  // Written on the device and not taken by the phone yet: a new item, or a new text.
+  bool created = false;
+  bool edited = false;
 };
 
 // 1-16 bytes of A-Z, a-z, 0-9, '-' or '_'.
 bool isValidId(std::string_view id);
 
 inline bool hasLocalChange(const Item& item) { return item.done != item.syncedDone; }
+inline bool hasLocalEdit(const Item& item) { return item.created || item.edited; }
+bool hasLocalEdits(const std::vector<Item>& items);
+
+// The id of an item made on the device: 16 lower-case hex digits, the form the phone app uses.
+// Empty when random is 0 or items already holds that id; the caller draws another number.
+std::string newItemId(const std::vector<Item>& items, uint64_t random);
+// Gives item a text typed on the device: tabs and line breaks become spaces, and it is cut to
+// MAX_TEXT_BYTES at a character boundary.
+void setLocalText(Item& item, std::string_view text);
 
 // Writes one changes message (header plus "id\tstate" lines) of at most maxBytes into out,
 // starting at items[next], and advances next past the items it covered. False when no
 // change is left from next on.
 bool encodeChanges(const std::vector<Item>& items, size_t& next, size_t maxBytes, std::string& out);
+// The same for items written on the device: "N\tid\tstate\ttext" for a new one, "E\tid\ttext"
+// for a new text. maxBytes must hold the header and one full line.
+bool encodeEdits(const std::vector<Item>& items, size_t& next, size_t maxBytes, std::string& out);
 
 // The snapshot text for items, as the phone sends it. Used by tests and as the reference
 // encoding in the protocol document.
@@ -76,7 +92,10 @@ class SnapshotParser {
   Error error_ = Error::None;
 };
 
-// Replaces local with the phone's list; every item counts as synced.
-void adoptSnapshot(std::vector<Item>& local, std::vector<Item>&& remote);
+// Replaces local with the phone's list. editsSent: the phone took the device's edits, so the
+// snapshot already holds them and every item counts as synced. Otherwise the items and texts
+// written on the device exist nowhere else and stay, pending. False when phone items at the end
+// had to give way to them (MAX_ITEMS).
+bool adoptSnapshot(std::vector<Item>& local, std::vector<Item>&& remote, bool editsSent);
 
 }  // namespace todo

@@ -25,6 +25,8 @@ const char* const SERVICE_UUID = "ca2a3609-1492-4843-afbe-645c70fa834c";
 const char* const CHANGES_UUID = "39707df4-3491-4935-a4c6-8353e8f91015";
 const char* const CURSOR_UUID = "db5882ea-19ac-41b2-8c00-155fb294f1f2";
 const char* const CHUNK_UUID = "7dca6923-ef4b-4cb0-9509-68623ddb079a";
+// Optional: phone apps without it keep syncing, and what was written here stays pending.
+const char* const EDITS_UUID = "65599ddc-2ed6-4fe9-b811-999f51102249";
 // Optional: phone apps without it still sync, and the clock is left alone.
 const char* const TIME_UUID = "9ba5f1d9-0234-4cf7-8f42-fecddb570ca3";
 
@@ -52,8 +54,10 @@ std::atomic<bool> gStackLeftUp{false};
 
 // Written before the task starts, read only by the task.
 std::vector<std::string> gChangeMessages;
+std::vector<std::string> gEditMessages;
 // Written by the task before gResultReady; read by the main loop after it.
 todo::SnapshotParser gParser;
+bool gEditsSent = false;
 
 portMUX_TYPE gFoundMux = portMUX_INITIALIZER_UNLOCKED;
 NimBLEAddress gPhoneAddr;
@@ -85,6 +89,11 @@ class ClientCallbacks : public NimBLEClientCallbacks {
   }
 } gClientCallbacks;
 
+void dropMessages() {
+  std::vector<std::string>().swap(gChangeMessages);
+  std::vector<std::string>().swap(gEditMessages);
+}
+
 void fail(const Failure failure) {
   if (gFailure.load() == Failure::None) gFailure.store(gCancel.load() ? Failure::Cancelled : failure);
 }
@@ -112,6 +121,16 @@ bool findPhone() {
 
 bool writeValue(NimBLERemoteCharacteristic* ch, const uint8_t* data, const size_t len) {
   return ch->writeValue(data, len, true) && gClient->isConnected();
+}
+
+bool sendAll(NimBLERemoteCharacteristic* ch, const std::vector<std::string>& messages) {
+  for (const std::string& message : messages) {
+    if (gCancel.load() || !writeValue(ch, reinterpret_cast<const uint8_t*>(message.data()), message.size())) {
+      fail(Failure::Connect);
+      return false;
+    }
+  }
+  return true;
 }
 
 // The X4 has no clock chip and its sleep cuts the battery, so each wake resumes the clock from
@@ -168,12 +187,12 @@ bool exchange() {
   }
   adoptPhoneTime(service->getCharacteristic(TIME_UUID));
 
-  for (const std::string& message : gChangeMessages) {
-    if (gCancel.load() || !writeValue(changes, reinterpret_cast<const uint8_t*>(message.data()), message.size())) {
-      fail(Failure::Connect);
-      return false;
-    }
-  }
+  // Edits first: a checkmark can belong to an item the phone does not know yet.
+  NimBLERemoteCharacteristic* edits = gEditMessages.empty() ? nullptr : service->getCharacteristic(EDITS_UUID);
+  if (edits && !sendAll(edits, gEditMessages)) return false;
+  gEditsSent = edits || gEditMessages.empty();
+  if (!sendAll(changes, gChangeMessages)) return false;
+  dropMessages();  // the phone's list needs the memory
 
   gParser.reset();
   uint32_t offset = 0;
@@ -246,7 +265,7 @@ void syncTask(void*) {
   } else {
     fail(Failure::RadioStart);
   }
-  std::vector<std::string>().swap(gChangeMessages);
+  dropMessages();
   gState.store(ok ? State::Done : State::Failed);
   LOG_INF("TODO", "Sync %s (failure %d)", ok ? "done" : "failed", static_cast<int>(gFailure.load()));
   gTaskRunning.store(false);
@@ -289,29 +308,35 @@ bool start(const std::vector<todo::Item>& items) {
     gFailure.store(Failure::RadioBusy);
     return false;
   }
+  // Before the heap check, which then counts them.
+  dropMessages();
+  size_t next = 0;
+  std::string message;
+  while (todo::encodeChanges(items, next, todo::ATT_VALUE_BYTES, message)) gChangeMessages.push_back(message);
+  next = 0;
+  while (todo::encodeEdits(items, next, todo::ATT_VALUE_BYTES, message)) gEditMessages.push_back(message);
+  std::string().swap(message);
+
   const auto heap = HalMemory::getInternalHeap();
   if (heap.freeBytes < START_FREE_BYTES || heap.largestBlockBytes < START_LARGEST_BYTES) {
     LOG_ERR("TODO", "Heap too low for BLE: free %u largest %u", static_cast<unsigned>(heap.freeBytes),
             static_cast<unsigned>(heap.largestBlockBytes));
+    dropMessages();
     gFailure.store(Failure::LowMemory);
     return false;
   }
   if (!gClientMutex) gClientMutex = xSemaphoreCreateMutex();
   if (!gClientMutex) {
+    dropMessages();
     gFailure.store(Failure::LowMemory);
     return false;
   }
-
-  gChangeMessages.clear();
-  size_t next = 0;
-  std::string message;
-  while (todo::encodeChanges(items, next, todo::ATT_VALUE_BYTES, message)) gChangeMessages.push_back(message);
 
   gState.store(State::Searching);
   gTaskRunning.store(true);
   if (xTaskCreate(syncTask, "todo-sync", TASK_STACK_BYTES, nullptr, 3, nullptr) != pdPASS) {
     gTaskRunning.store(false);
-    std::vector<std::string>().swap(gChangeMessages);
+    dropMessages();
     gState.store(State::Failed);
     gFailure.store(Failure::LowMemory);
     return false;
@@ -323,10 +348,11 @@ State state() { return gState.load(); }
 Failure failure() { return gFailure.load(); }
 
 // gResultReady is set only after the task's last use of the parser.
-bool takeResult(std::vector<todo::Item>& out, bool& truncated) {
+bool takeResult(Result& out) {
   if (!gResultReady.exchange(false)) return false;
-  truncated = gParser.truncated();
-  out = std::move(gParser.items());
+  out.truncated = gParser.truncated();
+  out.items = std::move(gParser.items());
+  out.editsSent = gEditsSent;
   gParser = todo::SnapshotParser{};
   gState.store(State::Idle);
   return true;
@@ -367,7 +393,7 @@ namespace todosync {
 bool start(const std::vector<todo::Item>&) { return false; }
 State state() { return State::Failed; }
 Failure failure() { return Failure::Unsupported; }
-bool takeResult(std::vector<todo::Item>&, bool&) { return false; }
+bool takeResult(Result&) { return false; }
 bool stop(uint32_t) { return true; }
 bool active() { return false; }
 bool holdsStack() { return false; }
