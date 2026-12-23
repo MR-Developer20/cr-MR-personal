@@ -6,10 +6,11 @@
 //
 // The ESP32-C3 keeps time through deep sleep but loses it on power-off, so a
 // cold boot starts near epoch 0 and a date-based check would never fire
-// offline. Two things lift the clock off that: a battery-backed RTC, seeded
-// into the system clock at boot through adopt() — the RTC keeps running
-// across power-off, so it is the only real clock while Wi-Fi is down — and
-// SNTP whenever Wi-Fi is up. Between those, this module persists the last
+// offline (the X4's sleep is such a power-off). Three things lift the clock
+// off that: a battery-backed RTC, seeded into the system clock at boot through
+// adopt() — the RTC keeps running across power-off, so it is the only real
+// clock while Wi-Fi is down — the phone's clock during a to-do sync, also
+// through adopt(), and SNTP whenever Wi-Fi is up. Between those, this module persists the last
 // known-good time in NVS (on-flash, not on the removable SD card) and restores
 // it into the system clock at boot, so time only ever moves forward across
 // power cycles.
@@ -23,12 +24,13 @@ namespace trustedtime {
 // before anything reads time().
 void init();
 
-// Seed the system clock from a battery-backed RTC epoch. Call at boot, before
-// init(), so init()'s floor restore can veto a lagging RTC. Deep sleep keeps
+// Seed the system clock from an outside epoch: a battery-backed RTC at boot
+// (call it before init(), so init()'s floor restore can veto a lagging RTC),
+// or the phone's clock during a to-do sync (any task). Deep sleep keeps
 // the system clock, so a clock that is already running is never rewound to an
 // older RTC reading; ignored when the epoch falls outside the plausible
-// 2025-2100 window, runs more than a year ahead of the persisted floor (a chip
-// reading that far ahead is faulty, and the floor never lowers again), or
+// 2025-2100 window, runs more than a year ahead of the persisted floor (a
+// source that far ahead is taken as faulty, and the floor never lowers again), or
 // predates the trusted floor.
 void adopt(int64_t epoch);
 

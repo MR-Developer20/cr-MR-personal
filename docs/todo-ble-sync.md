@@ -34,6 +34,7 @@ low. Leaving the screen cancels a sync, and the next screen waits until the sync
 | Changes | `39707df4-3491-4935-a4c6-8353e8f91015` | write       | one changes message, up to 512 bytes    |
 | Cursor  | `db5882ea-19ac-41b2-8c00-155fb294f1f2` | write       | 4 bytes, little-endian unsigned offset  |
 | Chunk   | `7dca6923-ef4b-4cb0-9509-68623ddb079a` | read        | up to 512 bytes of the snapshot         |
+| Time    | `9ba5f1d9-0234-4cf7-8f42-fecddb570ca3` | read        | 8 bytes, little-endian signed UTC epoch seconds (optional) |
 
 The device writes with response and does not change the MTU (it stays at 23), so values longer than
 20 bytes arrive as long (prepared) writes, and reads longer than 22 bytes use read blob requests.
@@ -51,7 +52,12 @@ Two read details matter:
 
 ## Sync sequence
 
-1. The device connects and discovers the service and characteristics.
+1. The device connects and discovers the service and characteristics. If the phone serves
+   **Time**, the device reads it and moves its clock forward to the phone's time. The time is ignored when it is
+   earlier than the device's clock, outside 2025-2100, or more than a year past the last time the
+   device saw. A phone whose clock is set ahead moves the device's clock ahead for good. The X4 has no
+   clock chip and its sleep turns the battery off, so this is how it learns today's date for the
+   **Today** screen. A phone app without **Time** still syncs; the clock is left alone.
 2. For each changes message (zero or more), the device writes it to **Changes**. The phone applies
    each one at once.
 3. The device writes offset `0` to **Cursor**. The phone builds a fresh snapshot of its whole list,

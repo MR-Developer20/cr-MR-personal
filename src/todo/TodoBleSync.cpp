@@ -11,6 +11,7 @@
 #include <BlePageTurner.h>
 #include <HalMemory.h>
 #include <NimBLEDevice.h>
+#include <TrustedTime.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -24,6 +25,8 @@ const char* const SERVICE_UUID = "ca2a3609-1492-4843-afbe-645c70fa834c";
 const char* const CHANGES_UUID = "39707df4-3491-4935-a4c6-8353e8f91015";
 const char* const CURSOR_UUID = "db5882ea-19ac-41b2-8c00-155fb294f1f2";
 const char* const CHUNK_UUID = "7dca6923-ef4b-4cb0-9509-68623ddb079a";
+// Optional: phone apps without it still sync, and the clock is left alone.
+const char* const TIME_UUID = "9ba5f1d9-0234-4cf7-8f42-fecddb570ca3";
 
 // The page turner's start thresholds (lib/BlePageTurner/src/RadioPolicy.h): the stack takes
 // about 48 KB and needs a 32 KB block before and after it comes up.
@@ -111,6 +114,20 @@ bool writeValue(NimBLERemoteCharacteristic* ch, const uint8_t* data, const size_
   return ch->writeValue(data, len, true) && gClient->isConnected();
 }
 
+// The X4 has no clock chip and its sleep cuts the battery, so each wake resumes the clock from
+// the last time it went to sleep. The phone's clock corrects it; adopt() only moves it forward.
+void adoptPhoneTime(NimBLERemoteCharacteristic* time) {
+  if (!time) return;
+  const NimBLEAttValue value = time->readValue();
+  if (value.length() != 8) return;
+  // Little-endian signed UTC epoch seconds.
+  uint64_t bits = 0;
+  for (int i = 7; i >= 0; --i) bits = (bits << 8) | value.data()[i];
+  const auto epoch = static_cast<int64_t>(bits);
+  trustedtime::adopt(epoch);
+  LOG_INF("TODO", "Phone time read: %lld", static_cast<long long>(epoch));
+}
+
 bool exchange() {
   portENTER_CRITICAL(&gFoundMux);
   const NimBLEAddress addr = gPhoneAddr;
@@ -149,6 +166,7 @@ bool exchange() {
     fail(Failure::Protocol);
     return false;
   }
+  adoptPhoneTime(service->getCharacteristic(TIME_UUID));
 
   for (const std::string& message : gChangeMessages) {
     if (gCancel.load() || !writeValue(changes, reinterpret_cast<const uint8_t*>(message.data()), message.size())) {
