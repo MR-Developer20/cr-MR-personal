@@ -14,6 +14,7 @@ class DisplayTarget;
 namespace inkdeck {
 
 class Editor;
+class NameField;
 class Timer;
 
 // Every InkDeck screen, drawn into any FreeInkUI DrawTarget: the panel's
@@ -53,7 +54,12 @@ void drawTimer(DrawTarget& t, Screen s, const Timer& timer, uint32_t nowMs);
 void drawTimerFinished(DrawTarget& t, Screen s, const Timer& timer);
 
 // The Writer's note list. Row 0 is "New note".
-void drawNoteList(DrawTarget& t, Screen s, const char* const* names, size_t count, size_t selected, const char* footer);
+void drawNoteList(DrawTarget& t, Screen s, const char* title, const char* const* names, size_t count, size_t selected,
+                  const char* footer);
+
+// Typing a note or folder name. `status` is a line under the field.
+void drawNameEntry(DrawTarget& t, Screen s, const char* title, const NameField& field, const char* status,
+                   const Hints& hints);
 
 // The editor page. `status`, when set, replaces the stats line.
 struct EditorChrome {

@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "Editor.h"
+#include "NameField.h"
 #include "Notes.h"
 #include "TextBuffer.h"
 #include "Timer.h"
@@ -59,21 +60,47 @@ inkdeck::TextBuffer document;
 inkdeck::Editor editor(document);
 inkdeck::Timer timer;
 
-enum class Page { Home, Timer, TimerDone, Notes, Editor, Keyboard, SwitchOs };
+enum class Page {
+  Home,
+  Timer,
+  TimerDone,
+  Notes,
+  NoteOptions,
+  MoveNote,
+  DeleteNote,
+  NameEntry,
+  Editor,
+  Keyboard,
+  SwitchOs,
+};
 Page page = Page::Home;
 Page timerReturn = Page::Timer;  // where "Time's up" goes back to
 
 size_t homeSelected = 0;
 size_t notesSelected = 0;
 size_t keyboardSelected = 0;
-std::vector<std::string> noteNames;  // filled on entering the Writer
-std::string openNote;                // file name of the note in the editor
+std::vector<std::string> noteNames;  // the open folder's entries, filled on entering the Writer
+std::string notesFolder;             // the folder the note list shows; empty for /InkDeck itself
+std::string openNote;                // path of the note in the editor, inside /InkDeck
 bool noteOnCard = false;             // false for a new note until its first save
 const char* editorStatus = nullptr;  // footer message that replaces the stats line
 constexpr const char* kSaveFailed = "Could not save to the SD card. Back retries";
 unsigned long lastKeyMs = 0;
 bool pairRequested = false;  // a connect the user started on the Keyboard page  // last keyboard key, to keep slow
                              // refreshes out of typing
+
+// The options for one entry of the note list.
+enum class NoteAction { Rename, Move, Delete, NewFolder };
+constexpr unsigned long kOptionsHoldMs = 600;
+bool confirmDown = false;  // Confirm went down on the note list and is not handled yet
+unsigned long confirmDownMs = 0;
+std::string noteTarget;  // the entry the options are for; empty on "New note"
+std::vector<NoteAction> noteActions;
+std::vector<std::string> moveTargets;  // folder names; empty for /InkDeck itself
+size_t menuSelected = 0;               // on NoteOptions and MoveNote
+bool namingNewFolder = false;          // NameEntry: a new folder, not a rename
+inkdeck::NameField nameField;
+const char* nameStatus = "";
 
 char keyboardStatus[64] = "";
 uint8_t lastDeviceCount = 0;
@@ -111,6 +138,7 @@ inkdeck::views::Screen screenSize() {
 
 void go(const Page next) {
   page = next;
+  confirmDown = false;
   needsRender = true;
   cleanRefresh = true;
 }
@@ -217,9 +245,29 @@ void showNoSdCard();
 
 void openNotes() {
   bleStart();
-  noteNames = notes::list();
+  noteNames = notes::list(notesFolder);
   if (notesSelected > noteNames.size()) notesSelected = noteNames.size();
   go(Page::Notes);
+}
+
+// The path inside /InkDeck of an entry in the open folder.
+std::string inOpenFolder(const std::string& entry) { return notesFolder.empty() ? entry : notesFolder + "/" + entry; }
+
+void selectEntry(const std::string& entry) {
+  for (size_t i = 0; i < noteNames.size(); ++i) {
+    if (noteNames[i] == entry) notesSelected = i + 1;
+  }
+}
+
+void leaveNotes() {
+  if (notesFolder.empty()) {
+    go(Page::Home);
+    return;
+  }
+  const std::string folder = notesFolder + "/";
+  notesFolder.clear();
+  openNotes();
+  selectEntry(folder);
 }
 
 void startEditor() {
@@ -234,13 +282,20 @@ void startEditor() {
 
 void openSelectedNote() {
   if (notesSelected == 0) {
-    openNote = notes::newName();
+    openNote = notes::newName(notesFolder);
     noteOnCard = false;
     document.clear();
     startEditor();
     return;
   }
-  openNote = noteNames[notesSelected - 1];
+  const std::string& entry = noteNames[notesSelected - 1];
+  if (notes::isFolder(entry)) {
+    notesFolder = notes::baseName(entry);
+    notesSelected = 0;
+    openNotes();
+    return;
+  }
+  openNote = inOpenFolder(entry);
   noteOnCard = true;
   const notes::LoadResult result = notes::load(openNote, document);
   if (result != notes::LoadResult::Ok) {
@@ -281,10 +336,7 @@ void closeEditor() {
   // Stay in the note if it could not be saved: leaving would drop the text.
   if (editor.dirty() && !saveNote()) return;
   openNotes();
-  // Select the note just closed.
-  for (size_t i = 0; i < noteNames.size(); ++i) {
-    if (noteNames[i] == openNote) notesSelected = i + 1;
-  }
+  selectEntry(openNote.substr(notesFolder.empty() ? 0 : notesFolder.size() + 1));
 }
 
 void editorKey(const inkdeck::Key& key) {
@@ -308,6 +360,139 @@ void editorKey(const inkdeck::Key& key) {
       break;
   }
   needsRender = true;
+}
+
+// ---------------------------------------------------------------------------
+// Managing notes: the options page and what it leads to
+
+void openNoteOptions() {
+  noteTarget = notesSelected == 0 ? "" : noteNames[notesSelected - 1];
+  const bool atTop = notesFolder.empty();
+  noteActions.clear();
+  if (!noteTarget.empty()) {
+    noteActions.push_back(NoteAction::Rename);
+    // Folders sort first, so the first entry tells whether there are any.
+    if (!notes::isFolder(noteTarget) && (!atTop || notes::isFolder(noteNames.front()))) {
+      noteActions.push_back(NoteAction::Move);
+    }
+    noteActions.push_back(NoteAction::Delete);
+  }
+  if (atTop) noteActions.push_back(NoteAction::NewFolder);
+  if (noteActions.empty()) {
+    snprintf(keyboardStatus, sizeof(keyboardStatus), "Choose a note first");
+    needsRender = true;
+    return;
+  }
+  menuSelected = 0;
+  go(Page::NoteOptions);
+}
+
+void openMoveNote() {
+  moveTargets.clear();
+  if (!notesFolder.empty()) moveTargets.emplace_back();
+  for (const std::string& entry : notes::list("")) {
+    if (!notes::isFolder(entry)) break;
+    const std::string folder = notes::baseName(entry);
+    if (folder != notesFolder) moveTargets.push_back(folder);
+  }
+  menuSelected = 0;
+  go(Page::MoveNote);
+}
+
+void openNameEntry(const bool newFolder) {
+  namingNewFolder = newFolder;
+  nameField.set(newFolder ? std::string() : notes::baseName(noteTarget));
+  nameStatus = "";
+  go(Page::NameEntry);
+}
+
+// Back to the note list, on `entry` if it is there.
+void finishNoteChange(const std::string& entry) {
+  openNotes();
+  selectEntry(entry);
+}
+
+void submitName() {
+  std::string name = nameField.cleaned();
+  const bool folder = namingNewFolder || notes::isFolder(noteTarget);
+  if (!folder && name.size() > 3 && strcasecmp(name.c_str() + name.size() - 3, ".md") == 0) {
+    name.resize(name.size() - 3);
+  }
+  needsRender = true;
+  if (name.empty()) {
+    nameStatus = "Type a name first";
+    return;
+  }
+  notes::Result result;
+  if (namingNewFolder) {
+    result = notes::createFolder(name);
+  } else if (folder) {
+    result = notes::renameFolder(notes::baseName(noteTarget), name);
+  } else {
+    result = notes::renameNote(inOpenFolder(noteTarget), inOpenFolder(name + ".md"));
+  }
+  switch (result) {
+    case notes::Result::Ok:
+      finishNoteChange(name + (folder ? "/" : ".md"));
+      break;
+    case notes::Result::Exists:
+      nameStatus = "That name is already taken";
+      break;
+    case notes::Result::Failed:
+      nameStatus = "The SD card refused that name";
+      break;
+  }
+}
+
+void moveNote() {
+  const std::string& folder = moveTargets[menuSelected];
+  const std::string to = folder.empty() ? noteTarget : folder + "/" + noteTarget;
+  const notes::Result result = notes::renameNote(inOpenFolder(noteTarget), to);
+  if (result != notes::Result::Ok) {
+    snprintf(keyboardStatus, sizeof(keyboardStatus), "%s",
+             result == notes::Result::Exists ? "Not moved: that folder has a note with this name"
+                                             : "Could not move the note");
+  }
+  finishNoteChange(noteTarget);
+}
+
+void deleteTarget() {
+  if (notes::isFolder(noteTarget)) {
+    if (!notes::removeFolder(notes::baseName(noteTarget))) {
+      snprintf(keyboardStatus, sizeof(keyboardStatus), "Not deleted: it still holds files, some may be hidden");
+    }
+  } else if (!notes::removeNote(inOpenFolder(noteTarget))) {
+    snprintf(keyboardStatus, sizeof(keyboardStatus), "Could not delete the note");
+  }
+  finishNoteChange(noteTarget);
+}
+
+size_t noteMenuCount() {
+  if (page == Page::NoteOptions) return noteActions.size();
+  return page == Page::MoveNote ? moveTargets.size() : 0;
+}
+
+void noteMenuConfirm() {
+  if (page == Page::DeleteNote) {
+    deleteTarget();
+  } else if (page == Page::MoveNote) {
+    if (menuSelected < moveTargets.size()) moveNote();
+  } else {
+    switch (noteActions[menuSelected]) {
+      case NoteAction::Rename:
+        openNameEntry(false);
+        break;
+      case NoteAction::Move:
+        openMoveNote();
+        break;
+      case NoteAction::Delete:
+        go(Page::DeleteNote);
+        break;
+      case NoteAction::NewFolder:
+        openNameEntry(true);
+        break;
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -489,11 +674,60 @@ void render() {
         snprintf(footer, sizeof(footer), "%s", keyboardStatus);
         keyboardStatus[0] = '\0';  // shown once
       } else if (BleHid.isConnected()) {
-        snprintf(footer, sizeof(footer), "Enter open  -  Esc home  -  Keyboard: %s", BleHid.connectedName());
+        snprintf(footer, sizeof(footer), "Enter open  -  Tab options  -  Esc back  -  %s", BleHid.connectedName());
       } else {
-        snprintf(footer, sizeof(footer), "No keyboard connected: notes open read only");
+        snprintf(footer, sizeof(footer), "Hold Confirm: options  -  No keyboard: notes are read only");
       }
-      drawNoteList(*target, size, names.data(), names.size(), notesSelected, footer);
+      drawNoteList(*target, size, notesFolder.empty() ? "Notes" : notesFolder.c_str(), names.data(), names.size(),
+                   notesSelected, footer);
+      break;
+    }
+    case Page::NoteOptions: {
+      std::vector<MenuItem> items;
+      items.reserve(noteActions.size());
+      for (const NoteAction action : noteActions) {
+        switch (action) {
+          case NoteAction::Rename:
+            items.push_back({"Rename", nullptr});
+            break;
+          case NoteAction::Move:
+            items.push_back({"Move", nullptr});
+            break;
+          case NoteAction::Delete:
+            items.push_back({"Delete", nullptr});
+            break;
+          case NoteAction::NewFolder:
+            items.push_back({"New folder", nullptr});
+            break;
+        }
+      }
+      drawMenu(*target, size, "Options", noteTarget.c_str(), items.data(), items.size(), menuSelected,
+               Hints{{"Back", "Select", "Down", "Up"}});
+      break;
+    }
+    case Page::MoveNote: {
+      std::vector<MenuItem> items;
+      items.reserve(moveTargets.size());
+      for (const std::string& folder : moveTargets) {
+        items.push_back({folder.empty() ? "Notes (no folder)" : folder.c_str(), nullptr});
+      }
+      drawMenu(*target, size, "Move to", noteTarget.c_str(), items.data(), items.size(), menuSelected,
+               Hints{{"Back", "Move", "Down", "Up"}});
+      break;
+    }
+    case Page::DeleteNote: {
+      const bool folder = notes::isFolder(noteTarget);
+      const std::string body = noteTarget + (folder ? "\n\nOnly an empty folder can be deleted."
+                                                    : "\n\nThe note is removed from the SD card for good.");
+      drawMessage(*target, size, folder ? "Delete this folder?" : "Delete this note?", body.c_str(),
+                  Hints{{"Back", "Delete", "", ""}});
+      break;
+    }
+    case Page::NameEntry: {
+      const char* status = nameStatus;
+      if (status[0] == '\0' && !BleHid.isConnected()) status = "Turn on your Bluetooth keyboard to type";
+      drawNameEntry(*target, size, namingNewFolder ? "New folder" : "Rename", nameField, status,
+                    Hints{{"Cancel", "Save", "", ""}});
       break;
     }
     case Page::Editor: {
@@ -539,13 +773,22 @@ void render() {
 
   // The periodic half refresh blocks far longer than a fast one, and keys
   // typed meanwhile can overflow the keyboard queue: hold it for a pause.
-  const bool typing = page == Page::Editor && millis() - lastKeyMs < 1500;
+  const bool typing = (page == Page::Editor || page == Page::NameEntry) && millis() - lastKeyMs < 1500;
   ++fastRefreshes;
   const bool clean = cleanRefresh || (fastRefreshes >= kFastRefreshesPerClean && !typing);
   display.displayBuffer(clean ? EInkDisplay::HALF_REFRESH : EInkDisplay::FAST_REFRESH);
   if (clean) fastRefreshes = 0;
   cleanRefresh = false;
   needsRender = false;
+
+  // The refresh blocked for a while. A Confirm press from before it must not
+  // count as held, nor a second Enter confirm a delete nobody has read yet.
+  if (confirmDown) confirmDownMs = millis();
+  if (page == Page::DeleteNote) {
+    freeink::KeyEvent ignored;
+    while (BleHid.popKey(ignored)) {
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -618,8 +861,35 @@ void handleButtons() {
       break;
     case Page::Notes:
       moveSelection(notesSelected, noteNames.size() + 1, navDelta());
-      if (confirm) openSelectedNote();
-      if (back) go(Page::Home);
+      // A short press opens the entry, a long one its options.
+      if (confirm) {
+        confirmDown = true;
+        confirmDownMs = millis();
+      } else if (confirmDown && !input.isPressed(InputManager::BTN_CONFIRM)) {
+        confirmDown = false;
+        openSelectedNote();
+      } else if (confirmDown && millis() - confirmDownMs >= kOptionsHoldMs) {
+        openNoteOptions();
+        confirmDown = false;
+      }
+      if (back && page == Page::Notes) leaveNotes();
+      break;
+    case Page::NoteOptions:
+    case Page::MoveNote:
+    case Page::DeleteNote:
+      moveSelection(menuSelected, noteMenuCount(), navDelta());
+      if (confirm) {
+        noteMenuConfirm();
+      } else if (back) {
+        go(Page::Notes);
+      }
+      break;
+    case Page::NameEntry:
+      if (confirm) {
+        submitName();
+      } else if (back) {
+        go(Page::Notes);
+      }
       break;
     case Page::Editor:
       if (back) closeEditor();
@@ -649,7 +919,9 @@ void handleButtons() {
 
 void handleKeys() {
   freeink::KeyEvent ev;
-  while (BleHid.popKey(ev)) {
+  // Not while the delete question is still to be drawn: a key pressed before it
+  // shows must not answer it.
+  while (!(page == Page::DeleteNote && needsRender) && BleHid.popKey(ev)) {
     lastActivityMs = millis();
     lastKeyMs = lastActivityMs;
     if (page == Page::TimerDone) {
@@ -668,16 +940,46 @@ void handleKeys() {
         if (key.code == Code::Up) moveSelection(notesSelected, noteNames.size() + 1, -1);
         if (key.code == Code::Down) moveSelection(notesSelected, noteNames.size() + 1, 1);
         if (key.code == Code::Enter) openSelectedNote();
-        if (key.code == Code::Escape) go(Page::Home);
+        if (key.code == Code::Tab) openNoteOptions();
+        if (key.code == Code::Escape) leaveNotes();
         if (key.code == Code::Char && key.command && (key.ch | 0x20) == 'n') {
           notesSelected = 0;
           openSelectedNote();
         }
         break;
+      case Page::NoteOptions:
+      case Page::MoveNote:
+      case Page::DeleteNote:
+        if (key.code == Code::Up) moveSelection(menuSelected, noteMenuCount(), -1);
+        if (key.code == Code::Down) moveSelection(menuSelected, noteMenuCount(), 1);
+        if (key.code == Code::Enter) {
+          noteMenuConfirm();
+        } else if (key.code == Code::Escape) {
+          go(Page::Notes);
+        }
+        break;
+      case Page::NameEntry:
+        switch (nameField.handle(key)) {
+          case inkdeck::NameField::Result::Submit:
+            submitName();
+            break;
+          case inkdeck::NameField::Result::Cancel:
+            go(Page::Notes);
+            break;
+          case inkdeck::NameField::Result::Changed:
+            nameStatus = "";
+            needsRender = true;
+            break;
+          case inkdeck::NameField::Result::None:
+            break;
+        }
+        break;
       default:
         break;  // the other screens are button-driven
     }
-    if (page != Page::Editor && page != Page::Notes) break;
+    const bool keyDriven = page == Page::Editor || page == Page::Notes || page == Page::NameEntry ||
+                           page == Page::NoteOptions || page == Page::MoveNote || page == Page::DeleteNote;
+    if (!keyDriven) break;
   }
 }
 

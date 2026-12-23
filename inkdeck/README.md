@@ -5,25 +5,45 @@ CrossPoint lives in one app slot and InkDeck in the other. InkDeck is small on
 purpose: it starts on an app switcher and has two apps.
 
 - **Write**: a distraction-free Markdown editor. Notes are plain `.md` files in
-  `/InkDeck/` on the SD card.
+  `/InkDeck/` on the SD card, or in folders directly inside it.
 - **Timer**: a countdown timer (1 to 90 minutes) and a stopwatch.
 
 ## Using it
 
 Every screen is landscape: hold the device sideways with the front buttons on
-the right. From the bottom, they are Back, Confirm, Left and Right. On Home,
-Keyboard, Timer and the switch screen, labels next to them say what each does.
+the right. From the bottom, they are Back, Confirm, Left and Right. Except in
+the note list and the editor, labels next to them say what each does.
 
 | Screen | Buttons |
 | --- | --- |
 | Home | Right (top) or side Up moves up, Left or side Down moves down, Confirm opens |
 | Timer | Confirm start/pause, Back reset, then home. While stopped: Left/Right set the minutes (1-minute steps up to 10, then 5; the labels show the step), side Up/Down switch timer or stopwatch |
-| Notes | as on Home, Confirm open, Back home |
+| Notes | as on Home, Confirm open, hold Confirm for options, Back leaves the folder, then home |
+| Options, Move to | as on Home, Confirm select, Back to the notes |
+| Delete, name | Confirm delete or save, Back to the notes |
 | Editor | side Up/Down page, Back saves and closes |
 
 Power sleeps the device from any screen (a running timer stops). Without an
 SD card InkDeck only shows a message; the switch to CrossPoint still works. With no input
 for 10 minutes and no timer running, InkDeck sleeps by itself.
+
+### Managing notes
+
+Hold **Confirm** on a note or folder (or press Tab on the keyboard) for its
+options:
+
+- **Rename** needs the Bluetooth keyboard to type the name. Names have at most
+  100 characters and cannot contain `\ / : * ? " < > |`.
+- **New folder** is in the options of the main list, also on **New note**. It
+  needs the keyboard too.
+- **Move** puts a note in another folder, or back in `/InkDeck/` itself. It is
+  there once you have a folder.
+- **Delete** asks first. A deleted note is gone for good. A folder must be
+  empty, also of files that InkDeck does not show, such as those a computer
+  leaves behind.
+
+Folders go one level deep: a folder inside a folder is not shown. A rename or
+move never replaces another note.
 
 ### Writing
 
@@ -48,10 +68,11 @@ close them or the device sleeps.
 | Esc | Save and close |
 | Ctrl/Cmd+N (in the note list) | New note |
 
-New notes are named `Note 1.md`, `Note 2.md` and so on; rename them on a
-computer. A note can hold up to 64 KB (about 10,000 words). The keyboard map is
-US QWERTY and types ASCII. Notes with Western European accents (Latin-1)
-display correctly; other scripts do not. The note list shows up to 200 notes.
+New notes are named `Note 1.md`, `Note 2.md` and so on, in the open folder. A
+note can hold up to 64 KB (about 10,000 words). The keyboard map is US QWERTY
+and types ASCII. Notes with Western European accents (Latin-1) display
+correctly; other scripts do not. The note list shows up to 200 notes and 50
+folders.
 
 ### Switching to CrossPoint
 
