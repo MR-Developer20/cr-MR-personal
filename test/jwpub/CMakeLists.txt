@@ -22,6 +22,8 @@ target_include_directories(jwpub_mbedcrypto PRIVATE ${mbedtls_SOURCE_DIR}/librar
 add_executable(JwpubTest
   JwpubTest.cpp
   JwpubDatedTest.cpp
+  JwpubBibleTest.cpp
+  ${REPO_ROOT}/lib/Jwpub/BibleBooks.cpp
   ${REPO_ROOT}/lib/Jwpub/Jwpub.cpp
   ${REPO_ROOT}/lib/Jwpub/JwpubHtmlSimplifier.cpp
   ${REPO_ROOT}/lib/Jwpub/JwpubCrypto.cpp

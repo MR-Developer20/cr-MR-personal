@@ -107,6 +107,15 @@ TEST_F(JwpubDatedTest, KeepsTheExtractedDatabaseForLaterLookups) {
   EXPECT_FALSE(Storage.exists((book.getCachePath() + "/contents.zip").c_str()));
 }
 
+TEST_F(JwpubDatedTest, ReadsACompressedContentsArchive) {
+  fake::add(kBook, readHostFile(std::string(JWPUB_FIXTURE_DIR) + "/dated_packed.jwpub"));
+  Jwpub book(kBook, kCache);
+  Jwpub::DatedEntry entry;
+  ASSERT_EQ(book.findDatedEntry(20270104, entry), Jwpub::DatedResult::Covering);
+  EXPECT_EQ(entry.html, "<p>Week one</p>");
+  EXPECT_FALSE(Storage.exists((book.getCachePath() + "/contents.zip").c_str()));
+}
+
 TEST_F(JwpubDatedTest, PublicationWithoutDatedTextHasNoEntries) {
   fake::add("/books/plain.jwpub", readHostFile(std::string(JWPUB_FIXTURE_DIR) + "/synthetic.jwpub"));
   Jwpub book("/books/plain.jwpub", kCache);

@@ -40,6 +40,9 @@ class ZipFile {
 
  private:
   const std::string& filePath;
+  // Where the archive sits in the file; a length of 0 means the whole file.
+  const uint32_t archiveOffset;
+  const uint32_t archiveLength;
   HalFile file;
   ZipDetails zipDetails = {0, 0, false};
   std::unordered_map<std::string, FileStatSlim> fileStatSlimCache;
@@ -58,7 +61,10 @@ class ZipFile {
   bool loadZipDetails();
 
  public:
-  explicit ZipFile(const std::string& filePath) : filePath(filePath) {}
+  explicit ZipFile(const std::string& filePath) : ZipFile(filePath, 0, 0) {}
+  // An archive stored uncompressed inside another one: see getStoredRange().
+  ZipFile(const std::string& filePath, uint32_t archiveOffset, uint32_t archiveLength)
+      : filePath(filePath), archiveOffset(archiveOffset), archiveLength(archiveLength) {}
   ~ZipFile() = default;
   // Zip file can be opened and closed by hand in order to allow for quick calculation of inflated file size
   // It is NOT recommended to pre-open it for any kind of inflation due to memory constraints
@@ -72,6 +78,8 @@ class ZipFile {
     lastLookupValid = false;
   }
   bool getInflatedFileSize(const char* filename, size_t* size);
+  // File range that holds an entry's bytes. False when the entry is missing or compressed.
+  bool getStoredRange(const char* filename, uint32_t* offset, uint32_t* length);
   // Batch lookup: scan ZIP central dir once and fill sizes for matching targets.
   // targets must be sorted by (hash, len). sizes[target.index] receives uncompressedSize.
   // Returns number of targets matched.
