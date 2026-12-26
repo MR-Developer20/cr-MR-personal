@@ -91,7 +91,7 @@ void BleSettingsActivity::loop() {
 const char* BleSettingsActivity::headerTitle() const {
   switch (view) {
     case View::Menu:
-      return tr(STR_BT_PAGE_TURNER);
+      return tr(STR_BLUETOOTH);
     case View::Scan:
       return scanRole == bleturner::Role::Keyboard ? tr(STR_BT_TODO_KEYBOARD) : tr(STR_BT_SCAN);
     case View::Paired:
@@ -99,7 +99,7 @@ const char* BleSettingsActivity::headerTitle() const {
     case View::Mapping:
       return tr(STR_BT_MAP_BUTTONS);
   }
-  return tr(STR_BT_PAGE_TURNER);
+  return tr(STR_BLUETOOTH);
 }
 
 void BleSettingsActivity::showView(const View target) {
@@ -184,7 +184,7 @@ void BleSettingsActivity::refresh() {
   };
   switch (view) {
     case View::Menu: {
-      auto& enable = add(tr(STR_BT_PAGE_TURNER), static_cast<int16_t>(MenuAction::Enable));
+      auto& enable = add(tr(STR_BLUETOOTH), static_cast<int16_t>(MenuAction::Enable));
       enable.subtitle = status.c_str();
       enable.toggle = true;
       enable.toggleChecked = SETTINGS.ble.enabled != 0;

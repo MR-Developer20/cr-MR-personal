@@ -25,7 +25,7 @@ CrossPoint is open-source e-reader firmware - community-built, fully hackable, f
 
 - **Tilt page turn (X3 and Sticky)**.
 
-- **Bluetooth page turners**: pair a remote under Settings → Connectivity → Bluetooth Page Turner. Map short and long presses to page turns, chapter navigation, the reader menu, or clipping selection.
+- **Bluetooth page turners**: pair a remote under Settings → Connectivity → Bluetooth. Map short and long presses to page turns, chapter navigation, the reader menu, or clipping selection.
 
 - **To-do list**: check off and edit items on the device, add them with a Bluetooth keyboard, and sync them over Bluetooth with your own phone app that implements the protocol (none is included). See [To-do sync](docs/todo-ble-sync.md).
 
