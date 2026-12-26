@@ -8,15 +8,14 @@
 #include "activities/UiListActivity.h"
 
 // Today: the daily text, this week's midweek meeting and the Bible, read from the .jwpub
-// files in the chosen language's folder (see TodayLibrary). Entering opens the daily text
-// straight away; Back from it shows the rows. Texts open in the dictionary's styled text
-// viewer. The language is chosen here only, with the tabs or the side buttons.
+// files in the chosen language's folder (see TodayLibrary). Texts open in the
+// dictionary's styled text viewer. The language is chosen here only, with the tabs or the
+// side buttons.
 class TodayActivity final : public UiListActivity {
  public:
   TodayActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
   void onEnter() override;
-  void loop() override;
 
  private:
   static constexpr freeink::ui::ActionId ACTION_LANGUAGE = ACTION_USER;
@@ -41,6 +40,4 @@ class TodayActivity final : public UiListActivity {
 
   std::array<freeink::ui::ListItem, 3> rows{};
   std::array<std::string, 3> statuses;  // the rows' subtitles point into these
-  // The daily text opens by itself once per visit; Back from it shows the rows.
-  bool dailyTextOpened = false;
 };

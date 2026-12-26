@@ -687,9 +687,9 @@ Items can also be added, and are deleted and ordered, in a phone app that implem
 
 ### 3.10 Today
 
-**Today** opens straight to today's daily text. Use the page buttons to turn pages. Press **Back** to see three rows, **Daily text**, **Midweek meeting** and **Bible**, and **Back** again to return Home.
+**Today** shows three rows: **Daily text**, **Midweek meeting** and **Bible**. Choose one with **Confirm**, and use the page buttons to turn pages in a text. **Back** returns to the rows, and from there to Home.
 
-The tabs above these rows choose English or Spanish for all three. The language can be changed only on this screen: press either side button, or tap a tab on a touch device. Use the front buttons to move through the rows. Today remembers the language, also for the daily text it opens with.
+The tabs above these rows choose English or Spanish for all three. The language can be changed only on this screen: press either side button, or tap a tab on a touch device. Use the front buttons to move through the rows. Today remembers the language.
 
 **Bible** shows the 66 books in their two parts. Press **Confirm** to see a book's chapters, and **Confirm** again to read one. In both grids, the front **Left** and **Right** buttons move one cell and the side buttons move one row. On a touch device, tap a book or chapter. Footnotes and cross-references are left out.
 

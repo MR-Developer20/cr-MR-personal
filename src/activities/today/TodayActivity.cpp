@@ -92,7 +92,6 @@ void TodayActivity::onEnter() {
   }
   resetStatuses();
   nav.selected = 0;
-  dailyTextOpened = false;
 }
 
 void TodayActivity::resetStatuses() {
@@ -103,19 +102,6 @@ void TodayActivity::resetStatuses() {
   for (size_t i = 0; i < rows.size(); ++i) {
     rows[i].subtitle = statuses[i].c_str();
   }
-}
-
-void TodayActivity::loop() {
-  // Opened from loop() rather than onEnter(), once the list has been set up to return to.
-  if (!dailyTextOpened) {
-    dailyTextOpened = true;
-    if (localDateToday() != 0) {
-      nav.selected = ROW_DAILY_TEXT;
-      openDated(ROW_DAILY_TEXT);
-      return;
-    }
-  }
-  UiListActivity::loop();
 }
 
 void TodayActivity::activateIndex(const int index) {
