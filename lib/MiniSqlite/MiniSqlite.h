@@ -52,6 +52,9 @@ class MiniSqlite {
     // occurred; call ok() to distinguish. The column accessors below are valid only for the
     // current row, until the next call to next().
     bool next();
+    // On a cursor fresh from scan(), go straight to the row with this rowid and make it the
+    // current row. Returns false when there is none or on a read error (see ok()).
+    bool seek(int64_t rowid);
     bool ok() const { return ok_; }
 
     int64_t rowid() const { return cur_.rowid; }

@@ -426,6 +426,58 @@ bool MiniSqlite::Cursor::next() {
   return false;  // traversal complete
 }
 
+bool MiniSqlite::Cursor::seek(const int64_t rowid) {
+  while (ok_ && !stack_.empty()) {
+    Frame& f = stack_.back();
+    const bool leaf = f.type == 0x0d;
+    const uint64_t base = db_->pageBaseOf(f.page);
+    const uint32_t cellArray = f.headerOffset + (leaf ? 8u : 12u);
+
+    // Find the first cell whose key is not below `rowid`. Keys ascend within a page; an
+    // interior cell's key is the largest rowid in its left child.
+    uint16_t lo = 0;
+    uint16_t hi = f.numCells;
+    uint32_t child = f.rightPtr;
+    while (lo < hi) {
+      const uint16_t mid = lo + (hi - lo) / 2;
+      uint16_t cellPtr = 0;
+      uint64_t key = 0;
+      uint32_t left = 0;
+      bool read = db_->readU16BE(base + cellArray + mid * 2u, cellPtr) && cellPtr < db_->usableSize_;
+      if (read && leaf) {
+        uint64_t payloadLen = 0;
+        const int skip = db_->readVarint(base + cellPtr, payloadLen);
+        read = skip != 0 && db_->readVarint(base + cellPtr + skip, key) != 0;
+      } else if (read) {
+        read = db_->readU32BE(base + cellPtr, left) && db_->readVarint(base + cellPtr + 4, key) != 0;
+      }
+      if (!read) {
+        ok_ = false;
+        return false;
+      }
+      if (static_cast<int64_t>(key) < rowid) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+        child = left;
+      }
+    }
+
+    if (leaf) {
+      if (lo == f.numCells) {
+        return false;
+      }
+      f.nextCell = lo;
+      return next() && cur_.rowid == rowid;
+    }
+    // Leave the frame as next() would, so a scan can go on from the row found.
+    f.rightVisited = lo == f.numCells;
+    f.nextCell = f.rightVisited ? lo : lo + 1;
+    pushPage(child);
+  }
+  return false;
+}
+
 bool MiniSqlite::Cursor::parseCurrentCell(uint32_t cellPtr) {
   const uint32_t page = stack_.back().page;
   const uint64_t base = db_->pageBaseOf(page);
