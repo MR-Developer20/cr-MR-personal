@@ -29,6 +29,11 @@ class Jwpub {
   bool deriveKey(uint8_t keyIv[32]);
   // Extract the inner database to `dbPath` (through a temporary contents.zip in the cache).
   bool extractDatabase(const std::string& dbPath);
+  // Databases kept between lookups. Each has a stamp file with the size of the .jwpub it came
+  // from, so a replaced publication is extracted again.
+  bool isDatabaseCurrent(const std::string& dbPath) const;
+  bool ensureDatabase(const std::string& dbPath);
+  [[nodiscard]] std::string getBibleDbPath() const { return cachePath + "/bible.db"; }
 
  public:
   explicit Jwpub(std::string path, std::string cacheBasePath);
@@ -61,6 +66,14 @@ class Jwpub {
   // earliest one that starts after it (Upcoming). The database is extracted to the
   // cache once and kept there for later lookups.
   DatedResult findDatedEntry(uint32_t date, DatedEntry& entry);
+
+  // Bibles are recognised by file name: nwt_E.jwpub.
+  static bool isBibleName(std::string_view fileName);
+  // False when the next readBibleChapter() must first extract the ~33 MB database.
+  [[nodiscard]] bool isBibleReady() const { return isDatabaseCurrent(getBibleDbPath()); }
+  // Read one chapter as simplified XHTML, without its footnotes and cross-references.
+  // `book` is 1-66 and `chapter` counts from 1.
+  bool readBibleChapter(uint8_t book, uint8_t chapter, std::string& html);
 
   void setupCacheDir() const;
   bool clearCache() const;

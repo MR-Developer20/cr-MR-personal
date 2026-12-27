@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Writes fixtures/dated.jwpub: a made-up workbook with a DatedText table.
 
+fixtures/dated_packed.jwpub is the same workbook with a compressed `contents` entry.
+
 Each DatedText row covers FirstDateOffset..LastDateOffset (YYYYMMDD) and has its own
 zlib-then-AES Content, like the daily-text and meeting-workbook publications. Rows are
 stored out of date order so the lookup cannot rely on table order.
@@ -11,6 +13,7 @@ Needs the `cryptography` package. Run: python3 test/jwpub/make_dated_fixture.py
 import os
 import sqlite3
 import tempfile
+import zipfile
 import zlib
 
 from make_fixture import HERE, encrypt, write_jwpub
@@ -43,6 +46,7 @@ def main():
         db_bytes = open(db_path, "rb").read()
     out = os.path.join(HERE, "fixtures", "dated.jwpub")
     write_jwpub(out, db_bytes)
+    write_jwpub(os.path.join(HERE, "fixtures", "dated_packed.jwpub"), db_bytes, zipfile.ZIP_DEFLATED)
     print(f"dated.jwpub: {os.path.getsize(out)} bytes")
 
 

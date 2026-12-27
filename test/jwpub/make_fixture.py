@@ -39,7 +39,7 @@ def encrypt(plain):
     return enc.update(padded) + enc.finalize()
 
 
-def write_jwpub(path, db_bytes):
+def write_jwpub(path, db_bytes, contents_method=zipfile.ZIP_STORED):
     """Wraps a database in the inner `contents` ZIP and the outer .jwpub ZIP."""
     inner = io.BytesIO()
     with zipfile.ZipFile(inner, "w", zipfile.ZIP_DEFLATED) as z:
@@ -49,7 +49,7 @@ def write_jwpub(path, db_bytes):
     with zipfile.ZipFile(outer, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr(zipfile.ZipInfo("manifest.json", (2026, 12, 13, 0, 0, 0)), json.dumps(manifest),
                    zipfile.ZIP_DEFLATED)
-        z.writestr(zipfile.ZipInfo("contents", (2026, 12, 13, 0, 0, 0)), inner.getvalue(), zipfile.ZIP_STORED)
+        z.writestr(zipfile.ZipInfo("contents", (2026, 12, 13, 0, 0, 0)), inner.getvalue(), contents_method)
     with open(path, "wb") as f:
         f.write(outer.getvalue())
 

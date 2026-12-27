@@ -51,7 +51,10 @@ class HalFile : public Print {
 
   explicit operator bool() const { return bool(node); }
   bool isOpen() const { return bool(node); }
-  void close() { node.reset(); }
+  bool close() {
+    node.reset();
+    return true;
+  }
   size_t size() const { return node ? node->bytes.size() : 0; }
   uint64_t fileSize64() const { return size(); }
   size_t position() const { return pos; }

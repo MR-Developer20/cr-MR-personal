@@ -1,6 +1,8 @@
 #include "Jwpub.h"
 
+#include <Arduino.h>
 #include <FsHelpers.h>
+#include <HalMemory.h>
 #include <HalStorage.h>
 #include <InflateStream.h>
 #include <Logging.h>
@@ -12,6 +14,7 @@
 #include <cstring>
 #include <string_view>
 
+#include "BibleBooks.h"
 #include "JwpubCrypto.h"
 #include "JwpubHtmlSimplifier.h"
 #include "JwpubManifest.h"
@@ -280,6 +283,52 @@ std::string findDbMember(ZipFile& zip) {
   return found;
 }
 
+// Database output that lets the idle task run: a Bible's extraction takes long enough to trip
+// its watchdog.
+class YieldingFile final : public Print {
+ public:
+  explicit YieldingFile(HalFile& file) : file_(file) {}
+  using Print::write;
+  size_t write(uint8_t b) override { return write(&b, 1); }
+  size_t write(const uint8_t* data, size_t len) override {
+    sinceYield_ += len;
+    if (sinceYield_ >= YIELD_BYTES) {
+      sinceYield_ = 0;
+      delay(1);
+    }
+    return file_.write(data, len);
+  }
+
+ private:
+  static constexpr size_t YIELD_BYTES = 64 * 1024;
+  HalFile& file_;
+  size_t sinceYield_ = 0;
+};
+
+// Extract the .db of the `contents` archive that sits at [offset, offset + length) in
+// `archivePath` (length 0: the whole file). Leaves no file behind on failure.
+bool extractDbMember(const std::string& archivePath, uint32_t offset, uint32_t length, const std::string& dbPath) {
+  ZipFile contents(archivePath, offset, length);
+  const std::string dbMember = findDbMember(contents);
+  if (dbMember.empty()) {
+    LOG_ERR("JWPUB", "no .db inside contents");
+    return false;
+  }
+  HalFile out;
+  if (!Storage.openFileForWrite("JWPUB", dbPath, out)) {
+    return false;
+  }
+  YieldingFile sink(out);
+  const bool copied = contents.readFileToStream(dbMember.c_str(), sink, 4096);
+  // Closing writes the last sector, so a failure there also means an incomplete file.
+  if (!out.close() || !copied) {
+    LOG_ERR("JWPUB", "failed to extract database");
+    Storage.remove(dbPath.c_str());
+    return false;
+  }
+  return true;
+}
+
 // Feeds one document's Content to InflateStream: reads the ciphertext from the database a
 // piece at a time and decrypts each piece in place, so only `buf` is held in RAM.
 struct ContentSource {
@@ -499,6 +548,13 @@ bool Jwpub::deriveKey(uint8_t keyIv[JwpubCrypto::KEY_IV_SIZE]) {
 
 bool Jwpub::extractDatabase(const std::string& dbPath) {
   setupCacheDir();
+  // `contents` is normally stored uncompressed, so its database can be read in place.
+  uint32_t contentsOffset = 0;
+  uint32_t contentsLength = 0;
+  if (ZipFile(filepath).getStoredRange("contents", &contentsOffset, &contentsLength)) {
+    return extractDbMember(filepath, contentsOffset, contentsLength, dbPath);
+  }
+
   const std::string contentsPath = cachePath + "/contents.zip";
   {
     ZipFile outer(filepath);
@@ -513,25 +569,44 @@ bool Jwpub::extractDatabase(const std::string& dbPath) {
       return false;
     }
   }
+  const bool extracted = extractDbMember(contentsPath, 0, 0, dbPath);
+  Storage.remove(contentsPath.c_str());  // the media and images are not used
+  return extracted;
+}
 
-  bool extractedDb = false;
-  {
-    ZipFile inner(contentsPath);
-    const std::string dbMember = findDbMember(inner);
-    if (dbMember.empty()) {
-      LOG_ERR("JWPUB", "no .db inside contents");
-    } else {
-      HalFile out;
-      if (Storage.openFileForWrite("JWPUB", dbPath, out)) {
-        extractedDb = inner.readFileToStream(dbMember.c_str(), out, 4096);
-      }
-    }
+bool Jwpub::isDatabaseCurrent(const std::string& dbPath) const {
+  HalFile source;
+  HalFile stamp;
+  uint32_t stampedSize = 0;
+  return Storage.exists(dbPath.c_str()) && Storage.exists((dbPath + ".src").c_str()) &&
+         Storage.openFileForRead("JWPUB", filepath, source) &&
+         Storage.openFileForRead("JWPUB", dbPath + ".src", stamp) &&
+         stamp.read(&stampedSize, sizeof(stampedSize)) == static_cast<int>(sizeof(stampedSize)) &&
+         stampedSize == source.size();
+}
+
+bool Jwpub::ensureDatabase(const std::string& dbPath) {
+  if (isDatabaseCurrent(dbPath)) {
+    return true;
   }
-  Storage.remove(contentsPath.c_str());  // text-only MVP does not need the media/images
-  if (!extractedDb) {
-    LOG_ERR("JWPUB", "failed to extract database");
-    Storage.remove(dbPath.c_str());
+  const std::string stampPath = dbPath + ".src";
+  const std::string partPath = dbPath + ".part";
+  // Removed first: an outdated copy would otherwise take card space during the extraction.
+  Storage.remove(stampPath.c_str());
+  Storage.remove(dbPath.c_str());
+  if (!extractDatabase(partPath)) {
     return false;
+  }
+  if (!Storage.rename(partPath.c_str(), dbPath.c_str())) {
+    Storage.remove(partPath.c_str());
+    return false;
+  }
+  // Written last, so an interrupted extraction is repeated.
+  HalFile source;
+  HalFile stamp;
+  if (Storage.openFileForRead("JWPUB", filepath, source) && Storage.openFileForWrite("JWPUB", stampPath, stamp)) {
+    const uint32_t size = source.size();
+    stamp.write(reinterpret_cast<const uint8_t*>(&size), sizeof(size));
   }
   return true;
 }
@@ -610,15 +685,8 @@ Jwpub::DatedResult Jwpub::findDatedEntry(const uint32_t date, DatedEntry& entry)
   }
   // Kept between lookups: extracting the database is the slow step (~2 MB for a year).
   const std::string dbPath = cachePath + "/dated.db";
-  if (!Storage.exists(dbPath.c_str())) {
-    const std::string partPath = dbPath + ".part";
-    if (!extractDatabase(partPath)) {
-      return DatedResult::Error;
-    }
-    if (!Storage.rename(partPath.c_str(), dbPath.c_str())) {
-      Storage.remove(partPath.c_str());
-      return DatedResult::Error;
-    }
+  if (!ensureDatabase(dbPath)) {
+    return DatedResult::Error;
   }
 
   MiniSqlite db;
@@ -691,6 +759,76 @@ Jwpub::DatedResult Jwpub::findDatedEntry(const uint32_t date, DatedEntry& entry)
     return DatedResult::Error;
   }
   return covering ? DatedResult::Covering : DatedResult::Upcoming;
+}
+
+bool Jwpub::readBibleChapter(const uint8_t book, const uint8_t chapter, std::string& html) {
+  // The longest chapter (Psalm 119) simplifies to about 20 KB. Reserving once avoids a
+  // regrowth copy; the check is needed because a failed std::string allocation aborts.
+  constexpr size_t MAX_CHAPTER_HTML = 24 * 1024;
+  constexpr size_t HEAP_HEADROOM = 16 * 1024;
+
+  html.clear();
+  if (book < 1 || book > bible::BOOK_COUNT || chapter < 1 || chapter > bible::chapterCount(book)) {
+    return false;
+  }
+  uint8_t keyIv[JwpubCrypto::KEY_IV_SIZE];
+  const std::string dbPath = getBibleDbPath();
+  if (!deriveKey(keyIv) || !ensureDatabase(dbPath)) {
+    return false;
+  }
+
+  MiniSqlite db;
+  MiniSqlite::TableInfo table;
+  if (!db.open(dbPath) || !db.findTable("BibleChapter", table)) {
+    LOG_ERR("JWPUB", "no BibleChapter table in %s", filepath.c_str());
+    return false;
+  }
+  // Rows are numbered through the whole Bible in book order; the columns confirm it.
+  MiniSqlite::Cursor cur = db.scan(table.rootPage);
+  int64_t rowBook = 0;
+  int64_t rowChapter = 0;
+  if (!cur.seek(bible::chapterIndex(book, chapter) + 1) || !cur.getInt(table.columnIndex("BookNumber"), rowBook) ||
+      !cur.getInt(table.columnIndex("ChapterNumber"), rowChapter) || rowBook != book || rowChapter != chapter) {
+    LOG_ERR("JWPUB", "chapter %u:%u not found", book, chapter);
+    return false;
+  }
+
+  const auto heap = HalMemory::getDefaultHeap();
+  if (heap.largestBlockBytes < MAX_CHAPTER_HTML || heap.freeBytes < MAX_CHAPTER_HTML + HEAP_HEADROOM) {
+    LOG_ERR("JWPUB", "low heap for a chapter (%u bytes)", static_cast<unsigned>(MAX_CHAPTER_HTML));
+    return false;
+  }
+  html.reserve(MAX_CHAPTER_HTML);
+
+  InflateStream inflate;
+  // PreContent holds book and psalm-division headings, PostContent a closing line.
+  for (const char* column : {"PreContent", "Content", "PostContent"}) {
+    const int col = table.columnIndex(column);
+    if (cur.isNull(col)) {
+      continue;
+    }
+    JwpubHtmlSimplifier simplifier(html, MAX_CHAPTER_HTML, JwpubHtmlSimplifier::Mode::Scripture);
+    const DocResult result = inflateContent(cur, col, keyIv, inflate, [&simplifier](const uint8_t* data, size_t len) {
+      simplifier.feed(data, len);
+      return simplifier.ok();
+    });
+    if (result != DocResult::Ok) {
+      LOG_ERR("JWPUB", "chapter %u:%u unreadable", book, chapter);
+      html.clear();
+      return false;
+    }
+  }
+  // Free the unused part for the page layout. shrink_to_fit() does nothing without exceptions.
+  if (HalMemory::getDefaultHeap().largestBlockBytes > html.size() + HEAP_HEADROOM) {
+    std::string exact(html.data(), html.size());
+    html.swap(exact);
+  }
+  return !html.empty();
+}
+
+bool Jwpub::isBibleName(std::string_view name) {
+  return FsHelpers::hasJwpubExtension(name) && name.size() > 4 && (name[0] | 0x20) == 'n' && (name[1] | 0x20) == 'w' &&
+         (name[2] | 0x20) == 't' && name[3] == '_';
 }
 
 Jwpub::DatedKind Jwpub::datedKindOf(std::string_view name) {

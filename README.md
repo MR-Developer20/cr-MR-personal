@@ -29,7 +29,7 @@ CrossPoint is open-source e-reader firmware - community-built, fully hackable, f
 
 - **To-do list**: check off and edit items on the device, add them with a Bluetooth keyboard, and sync them over Bluetooth with your own phone app that implements the protocol (none is included). See [To-do sync](docs/todo-ble-sync.md).
 
-- **Today**: shows the day's text and the week's midweek meeting program from the `es` and `mwb` .jwpub files on the SD card.
+- **Today**: shows the day's text, the week's midweek meeting program and the Bible, in English or Spanish, from the `es`, `mwb` and `nwt` .jwpub files on the SD card.
 
 - **USB Drive mode (X4Pro)**: access the SD card as USB mass storage.
 

@@ -219,7 +219,7 @@ long ZipFile::getDataOffset(const FileStatSlim& fileStat) {
   constexpr auto localHeaderSize = 30;
 
   uint8_t pLocalHeader[localHeaderSize];
-  const uint64_t fileOffset = fileStat.localHeaderOffset;
+  const uint64_t fileOffset = static_cast<uint64_t>(archiveOffset) + fileStat.localHeaderOffset;
 
   file.seek(fileOffset);
   const size_t read = file.read(pLocalHeader, localHeaderSize);
@@ -248,7 +248,7 @@ bool ZipFile::loadZipDetails() {
   const ScopedOpenClose zip{*this};
   if (!zip) return false;
 
-  const size_t fileSize = file.size();
+  const size_t fileSize = archiveLength != 0 ? archiveLength : file.size();
   if (fileSize < 22) {
     LOG_ERR("ZIP", "File too small to be a valid zip");
     return false;  // Minimum EOCD size is 22 bytes
@@ -263,7 +263,7 @@ bool ZipFile::loadZipDetails() {
     return false;
   }
 
-  file.seek(fileSize - scanRange);
+  file.seek(archiveOffset + fileSize - scanRange);
   file.read(buffer, scanRange);
 
   // Scan backwards for the signature
@@ -287,7 +287,7 @@ bool ZipFile::loadZipDetails() {
   // Offset 10: Total number of entries (2 bytes)
   // Offset 16: Offset of start of central directory with respect to the starting disk number (4 bytes)
   zipDetails.totalEntries = *reinterpret_cast<uint16_t*>(&buffer[foundOffset + 10]);
-  zipDetails.centralDirOffset = *reinterpret_cast<uint32_t*>(&buffer[foundOffset + 16]);
+  zipDetails.centralDirOffset = archiveOffset + *reinterpret_cast<uint32_t*>(&buffer[foundOffset + 16]);
   zipDetails.isSet = true;
 
   free(buffer);
@@ -320,6 +320,19 @@ bool ZipFile::getInflatedFileSize(const char* filename, size_t* size) {
   }
 
   *size = static_cast<size_t>(fileStat.uncompressedSize);
+  return true;
+}
+
+bool ZipFile::getStoredRange(const char* filename, uint32_t* offset, uint32_t* length) {
+  const ScopedOpenClose zip{*this};
+  if (!zip) return false;
+
+  FileStatSlim fileStat = {};
+  if (!loadFileStatSlim(filename, &fileStat) || fileStat.method != ZIP_METHOD_STORED) return false;
+  const long dataOffset = getDataOffset(fileStat);
+  if (dataOffset < 0) return false;
+  *offset = static_cast<uint32_t>(dataOffset);
+  *length = fileStat.uncompressedSize;
   return true;
 }
 
