@@ -138,6 +138,8 @@ void DictionaryDefinitionActivity::onEnter() {
   if (initialLayoutFailed) {
     content.lines.clear();
     showMessage(StrId::STR_DICT_LOW_MEMORY);
+  } else if (startAtEnd) {
+    content.currentPage = content.totalPages - 1;
   }
   requestUpdate();
 }
@@ -639,7 +641,10 @@ void DictionaryDefinitionActivity::loop() {
   const auto touch = ReaderUtils::detectTouchPageTurn(renderer, mappedInput, false, /*reserveReaderMenuTap=*/false);
   if (touch.prev || touch.next) {
     const bool canTurn = touch.prev ? currentPage > 0 : currentPage + 1 < totalPages;
-    if (canTurn) {
+    if (!canTurn && (touch.prev ? hasPreviousPart : hasNextPart)) {
+      haptic_feedback::touchAction();
+      leaveForPart(touch.prev ? PREVIOUS_PART : NEXT_PART);
+    } else if (canTurn) {
       haptic_feedback::touchAction();
       if (touch.prev)
         currentPage--;
@@ -659,6 +664,8 @@ void DictionaryDefinitionActivity::loop() {
                                            currentPage++;
                                            content.selection.valid = false;
                                            requestUpdate();
+                                         } else if (hasNextPart) {
+                                           leaveForPart(NEXT_PART);
                                          }
                                        });
 
@@ -668,8 +675,17 @@ void DictionaryDefinitionActivity::loop() {
                                            currentPage--;
                                            content.selection.valid = false;
                                            requestUpdate();
+                                         } else if (hasPreviousPart) {
+                                           leaveForPart(PREVIOUS_PART);
                                          }
                                        });
+}
+
+void DictionaryDefinitionActivity::leaveForPart(const uint32_t part) {
+  // A held button repeats: ask only once.
+  hasPreviousPart = hasNextPart = false;
+  setResult(PageResult{part});
+  finish();
 }
 
 // Draws the current page: a styled Page when the HTML layout succeeded,
@@ -734,8 +750,9 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
   scope.endScanAndPrewarm();
   drawBody(fontId, body.x, body.y, currentPage);
 
-  const auto labels = mappedInput.mapLabels(tr(STR_BACK), lookup ? tr(STR_LOOKUP) : "", (currentPage > 0 ? "<" : ""),
-                                            (currentPage + 1 < totalPages ? ">" : ""));
+  const auto labels =
+      mappedInput.mapLabels(tr(STR_BACK), lookup ? tr(STR_LOOKUP) : "", (currentPage > 0 || hasPreviousPart ? "<" : ""),
+                            (currentPage + 1 < totalPages || hasNextPart ? ">" : ""));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   if (messageVisible) {
     GUI.drawPopup(renderer, I18N.get(message));

@@ -2,8 +2,10 @@
 
 #include <HalStorage.h>
 #include <Logging.h>
+#include <TrustedTime.h>
 
 #include <cstdio>
+#include <ctime>
 
 #include "CrossPointState.h"
 
@@ -28,6 +30,15 @@ void switchLanguage() {
 }
 
 char languageCode() { return language() == bible::Language::Spanish ? 'S' : 'E'; }
+
+uint32_t localDateToday() {
+  const int64_t now = trustedtime::trustedNow();
+  if (now == 0) return 0;
+  const time_t t = static_cast<time_t>(now);
+  struct tm local{};
+  if (!localtime_r(&t, &local)) return 0;
+  return static_cast<uint32_t>((local.tm_year + 1900) * 10000 + (local.tm_mon + 1) * 100 + local.tm_mday);
+}
 
 std::string missingFileMessage(const char* format) {
   char message[128];

@@ -687,14 +687,21 @@ Items can also be added, and are deleted and ordered, in a phone app that implem
 
 ### 3.10 Today
 
-**Today** shows three rows: **Daily text**, **Midweek meeting** and **Bible**. Choose one with **Confirm**, and use the page buttons to turn pages in a text. **Back** returns to the rows, and from there to Home.
+**Today** shows five rows: **Daily text**, **Midweek meeting**, **Weekend meeting**, **Bible** and **Library**. Choose one with **Confirm**, and use the page buttons to turn pages in a text. **Back** returns to the rows, and from there to Home.
 
-The tabs above these rows choose English or Spanish for all three. The language can be changed only on this screen: press either side button, or tap a tab on a touch device. Use the front buttons to move through the rows. Today remembers the language.
+The tabs above these rows choose English or Spanish for all of them. The language can be changed here and on the Library screen: press either side button, or tap a tab on a touch device. Use the front buttons to move through the rows. Today remembers the language.
+
+**Weekend meeting** shows the week's Watchtower study article. A long article is split into parts, and turning past the last page of one opens the next. If a publication is missing or cannot be read, Today offers to open the Library.
+
+**Library** lists the current and next daily text, meeting workbook and study issue.
+
+- Select a row to download it over Wi-Fi from the publisher's server (`b.jw-cdn.org`). Press **Back** to cancel. Selecting a file that is already on the card offers to download it again. After Wi-Fi has been used, leaving the Library restarts the device and opens Home.
+- **Download from app** receives the files over Bluetooth from a phone app that implements the [library transfer protocol](./docs/library-ble-transfer.md); none is included with the firmware. Open the app's Library on your phone first, then select the row or click the power button (unless a short click is set to sleep). The app also sets the device clock. A broken transfer resumes on the next try. Files already on the card are not sent again.
 
 **Bible** shows the 66 books in their two parts. Press **Confirm** to see a book's chapters, and **Confirm** again to read one. In both grids, the front **Left** and **Right** buttons move one cell and the side buttons move one row. On a touch device, tap a book or chapter. Footnotes and cross-references are left out.
 
-- Copy the publications to the `jwpub` folder at the root of the SD card: English files to `/jwpub/E` and Spanish files to `/jwpub/S`. Files in other folders are not used. For English, daily texts are named like `es27_E.jwpub` (`es` and a two-digit year), meeting workbooks like `mwb_E_202701.jwpub` and the Bible `nwt_E.jwpub`; Spanish names have `S` in place of `E`. You can keep several years or issues; the date in the name is used to skip files that cannot cover today.
-- The date comes from the device clock and the timezone in **Settings**. The X4 has no clock chip, and its sleep turns the power off, so after a wake its clock resumes from the time it went to sleep. Sync the to-do list with the phone app (or connect to Wi-Fi) to set the current date. If the clock has never been set, the row says so. The entry starts with its date, so a wrong clock is easy to spot.
+- Copy the publications to the `jwpub` folder at the root of the SD card: English files to `/jwpub/E` and Spanish files to `/jwpub/S`. Files in other folders are not used. For English, daily texts are named like `es27_E.jwpub` (`es` and a two-digit year), meeting workbooks like `mwb_E_202701.jwpub`, study issues like `w_E_202610.jwpub` (studied from the second month after the issue month) and the Bible `nwt_E.jwpub`; Spanish names have `S` in place of `E`. You can keep several years or issues; the date in the name is used to skip files that cannot cover today.
+- The date comes from the device clock and the timezone in **Settings**. The X4 has no clock chip, and its sleep turns the power off, so after a wake its clock resumes from the time it went to sleep. Sync the to-do list or the Library with the phone app, or connect to Wi-Fi, to set the current date. If the clock has never been set, the row says so. The entry starts with its date, so a wrong clock is easy to spot.
 - When no file covers today yet, the next entry is shown, with a note at the top.
 - The first time a file is used, it takes a few seconds: its database (about 2 MB for a year of daily texts) is copied to the cache and kept there for later days. The Bible's database is about 33 MB per language, so the first chapter you open in each language takes much longer. If the device turns off meanwhile, the preparation starts again the next time. A replaced file is prepared again. **Clear Reading Cache** in **Settings** removes these copies, including those of files you have moved or deleted.
 

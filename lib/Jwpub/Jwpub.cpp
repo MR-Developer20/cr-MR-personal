@@ -675,6 +675,86 @@ bool Jwpub::load(const char* unreadableNotice) {
   return true;
 }
 
+namespace {
+
+// The MepsDocumentId of the first paragraph link, "jwpub://p/E:2026601/", or 0.
+int64_t linkedDocument(std::string_view html) {
+  constexpr std::string_view PREFIX = "jwpub://p/";
+  const size_t start = html.find(PREFIX);
+  if (start == std::string_view::npos) return 0;
+  const size_t colon = html.find(':', start + PREFIX.size());
+  if (colon == std::string_view::npos || colon - start - PREFIX.size() > 4) return 0;
+  int64_t id = 0;
+  for (size_t i = colon + 1; i < html.size() && html[i] >= '0' && html[i] <= '9' && i - colon <= 12; ++i) {
+    id = id * 10 + (html[i] - '0');
+  }
+  return id;
+}
+
+// A Watchtower's week is a few lines of the table of contents that link to the study
+// article: reads the link, then that document.
+bool readStudyArticle(MiniSqlite& db, const MiniSqlite::Cursor& week, const int contentCol, const uint8_t* keyIv,
+                      InflateStream& inflate, std::string& html) {
+  // Contents entries are a few hundred bytes. Study articles simplify to about 17 KB; the
+  // reservation avoids regrowth copies and is checked because a failed one aborts.
+  constexpr size_t MAX_CONTENTS_HTML = 4 * 1024;
+  constexpr size_t MAX_ARTICLE_HTML = 28 * 1024;
+  constexpr size_t HEAP_HEADROOM = 16 * 1024;
+
+  std::string contents;
+  contents.reserve(MAX_CONTENTS_HTML);
+  DocResult result = inflateContent(week, contentCol, keyIv, inflate, [&contents](const uint8_t* data, size_t len) {
+    if (contents.size() + len > MAX_CONTENTS_HTML) return false;
+    contents.append(reinterpret_cast<const char*>(data), len);
+    return true;
+  });
+  const int64_t document = result == DocResult::Ok ? linkedDocument(contents) : 0;
+  std::string().swap(contents);
+  MiniSqlite::TableInfo table;
+  if (document == 0 || !db.findTable("Document", table)) {
+    LOG_ERR("JWPUB", "no link to a study article");
+    return false;
+  }
+  const int idCol = table.columnIndex("MepsDocumentId");
+  const int bodyCol = table.columnIndex("Content");
+  if (idCol < 0 || bodyCol < 0) return false;
+
+  MiniSqlite::Cursor cur = db.scan(table.rootPage);
+  int64_t id = 0;
+  bool found = false;
+  while (!found && cur.next()) {
+    found = cur.getInt(idCol, id) && id == document;
+  }
+  if (!found || cur.isNull(bodyCol)) {
+    LOG_ERR("JWPUB", "study article %lld not found", static_cast<long long>(document));
+    return false;
+  }
+
+  const auto heap = HalMemory::getDefaultHeap();
+  if (heap.largestBlockBytes <= MAX_ARTICLE_HTML || heap.freeBytes < MAX_ARTICLE_HTML + HEAP_HEADROOM) {
+    LOG_ERR("JWPUB", "low heap for an article (%u bytes)", static_cast<unsigned>(MAX_ARTICLE_HTML));
+    return false;
+  }
+  html.reserve(MAX_ARTICLE_HTML);
+  JwpubHtmlSimplifier simplifier(html, MAX_ARTICLE_HTML);
+  result = inflateContent(cur, bodyCol, keyIv, inflate, [&simplifier](const uint8_t* data, size_t len) {
+    simplifier.feed(data, len);
+    return simplifier.ok();
+  });
+  if (result != DocResult::Ok) {
+    LOG_ERR("JWPUB", "study article %lld unreadable", static_cast<long long>(document));
+    return false;
+  }
+  // Free the unused part: Today may hold this entry while it reads another file.
+  if (HalMemory::getDefaultHeap().largestBlockBytes > html.size() + HEAP_HEADROOM) {
+    std::string exact(html.data(), html.size());
+    html.swap(exact);
+  }
+  return true;
+}
+
+}  // namespace
+
 Jwpub::DatedResult Jwpub::findDatedEntry(const uint32_t date, DatedEntry& entry) {
   // Simplified entries are a few KB; the cap only stops a hostile file from filling the heap.
   constexpr size_t MAX_DATED_HTML = 32 * 1024;
@@ -747,6 +827,13 @@ Jwpub::DatedResult Jwpub::findDatedEntry(const uint32_t date, DatedEntry& entry)
   }
   entry.html.clear();
   InflateStream inflate;
+  if (datedKindOf(std::string_view(filepath).substr(filepath.find_last_of('/') + 1)) == DatedKind::Watchtower) {
+    if (!readStudyArticle(db, cur, contentCol, keyIv, inflate, entry.html)) {
+      entry.html.clear();
+      return DatedResult::Error;
+    }
+    return covering ? DatedResult::Covering : DatedResult::Upcoming;
+  }
   JwpubHtmlSimplifier simplifier(entry.html, MAX_DATED_HTML);
   const DocResult result =
       inflateContent(cur, contentCol, keyIv, inflate, [&simplifier](const uint8_t* data, size_t len) {
@@ -850,6 +937,10 @@ Jwpub::DatedKind Jwpub::datedKindOf(std::string_view name) {
   if (startsWith("mwb")) {
     return DatedKind::MeetingWorkbook;
   }
+  // "w_" keeps out other "w..." names, such as the public edition's "wp".
+  if (startsWith("w") && name.size() > 2 && name[1] == '_') {
+    return DatedKind::Watchtower;
+  }
   return DatedKind::None;
 }
 
@@ -867,12 +958,19 @@ uint32_t Jwpub::datedNameStart(std::string_view name) {
   switch (datedKindOf(name)) {
     case DatedKind::DailyText:
       return digits(2, 2, value) ? (2000 + value) * 10000 + 101 : 0;
-    case DatedKind::MeetingWorkbook: {
+    case DatedKind::MeetingWorkbook:
+    case DatedKind::Watchtower: {
       // The issue is the last "_YYYYMM" before the extension.
       const size_t underscore = name.rfind('_');
       if (underscore == std::string_view::npos || !digits(underscore + 1, 6, value)) return 0;
-      const uint32_t month = value % 100;
-      return month >= 1 && month <= 12 ? value * 100 + 1 : 0;
+      uint32_t month = value % 100;
+      if (month < 1 || month > 12) return 0;
+      if (datedKindOf(name) == DatedKind::Watchtower) {
+        // Studied from the second month after the issue's own.
+        month += 2;
+        value += month > 12 ? 100 - 10 : 2;
+      }
+      return value * 100 + 1;
     }
     case DatedKind::None:
       break;

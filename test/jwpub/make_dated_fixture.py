@@ -25,7 +25,35 @@ WEEK2 = ('<header><h1 class="x" id="p1"><strong>JANUARY 11-17</strong></h1></hea
          '<p><a href="jwpub://b/1">Eze 12:1</a> <em>w22.11</em></p></div>')
 
 
+ARTICLE = (b'<header><h1 id="p1"><strong>A made-up article</strong></h1></header>'
+           b'<div class="bodyTxt"><p class="qu">1. Why?</p><textarea></textarea>'
+           b'<p><span class="parNum">1</span> Because.</p></div>')
+
+
+def write_study(path):
+    """A made-up study edition: each week links to its article by MepsDocumentId."""
+    link = '<div class="groupTOC"><h3>Week</h3><p><a href="jwpub://p/E:%d/">Title</a></p></div>'
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = os.path.join(tmp, "tst27_E.db")
+        db = sqlite3.connect(db_path)
+        db.execute("CREATE TABLE Document (DocumentId INTEGER PRIMARY KEY, MepsDocumentId INTEGER, Class TEXT, "
+                   "Content BLOB)")
+        db.execute("CREATE TABLE DatedText (DatedTextId INTEGER PRIMARY KEY, DocumentId INTEGER, "
+                   "FirstDateOffset DATE, LastDateOffset DATE, Content BLOB)")
+        db.execute("INSERT INTO Document VALUES (1, 2027000, '68', ?)", (encrypt(zlib.compress(b"<p>Contents</p>")),))
+        db.execute("INSERT INTO Document VALUES (2, 2027001, '40', ?)", (encrypt(zlib.compress(ARTICLE)),))
+        for i, (first, last, meps) in enumerate(
+                [(20261207, 20261213, 2027001), (20261214, 20261220, 2027009)], start=1):
+            db.execute("INSERT INTO DatedText VALUES (?, 1, ?, ?, ?)",
+                       (i, first, last, encrypt(zlib.compress((link % meps).encode()))))
+        db.commit()
+        db.close()
+        db_bytes = open(db_path, "rb").read()
+    write_jwpub(path, db_bytes)
+
+
 def main():
+    write_study(os.path.join(HERE, "fixtures", "study.jwpub"))
     rows = [
         # (first, last, html)
         (20270111, 20270117, WEEK2.encode()),
