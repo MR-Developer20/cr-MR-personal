@@ -27,6 +27,15 @@ class DictionaryDefinitionActivity final : public Activity {
         htmlDefinition(htmlDefinition) {}
 
   bool enableLookup(Dictionary& dictionary, std::string&& query);
+  // For text shown in parts: turning past the first or last page finishes with a PageResult
+  // of PREVIOUS_PART or NEXT_PART. Set before the activity is started.
+  static constexpr uint32_t PREVIOUS_PART = 0;
+  static constexpr uint32_t NEXT_PART = 1;
+  void setParts(bool previous, bool next, bool startAtEnd) {
+    hasPreviousPart = previous;
+    hasNextPart = next;
+    this->startAtEnd = startAtEnd;
+  }
 
   void onEnter() override;
   void onExit() override;
@@ -101,6 +110,7 @@ class DictionaryDefinitionActivity final : public Activity {
   void startSelection(int x = -1, int y = -1);
   bool buildPlainSelectionPages();
   void navigateDefinition(bool back);
+  void leaveForPart(uint32_t part);
   bool restoreCurrentDefinition(bool styled);
   void showMessage(StrId message);
 
@@ -111,5 +121,8 @@ class DictionaryDefinitionActivity final : public Activity {
   unsigned long messageTime = 0;
   bool messageVisible = false;
   bool initialLayoutFailed = false;
+  bool hasPreviousPart = false;
+  bool hasNextPart = false;
+  bool startAtEnd = false;
   ButtonNavigator buttonNavigator;
 };

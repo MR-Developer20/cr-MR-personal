@@ -55,8 +55,9 @@ class Jwpub {
     std::string html;        // simplified XHTML (see JwpubHtmlSimplifier)
   };
   // Dated publications the Today screen reads, recognised by file name:
-  // es27_E.jwpub (daily text) and mwb_E_202701.jwpub (meeting workbook).
-  enum class DatedKind : uint8_t { None, DailyText, MeetingWorkbook };
+  // es27_E.jwpub (daily text), mwb_E_202701.jwpub (meeting workbook) and w_E_202610.jwpub
+  // (Watchtower study edition, studied from two months after its issue month).
+  enum class DatedKind : uint8_t { None, DailyText, MeetingWorkbook, Watchtower };
   static DatedKind datedKindOf(std::string_view fileName);
   // First day the file name says it covers, as YYYYMMDD (es27 -> 20270101,
   // mwb_E_202701 -> 20270101), or 0 when the name has no date.
@@ -64,7 +65,8 @@ class Jwpub {
   enum class DatedResult : uint8_t { Covering, Upcoming, None, Error };
   // Find the entry whose date range covers `date` (YYYYMMDD); when none does, the
   // earliest one that starts after it (Upcoming). The database is extracted to the
-  // cache once and kept there for later lookups.
+  // cache once and kept there for later lookups. A Watchtower's entry is the week's study
+  // article, which is what `html` then holds.
   DatedResult findDatedEntry(uint32_t date, DatedEntry& entry);
 
   // Bibles are recognised by file name: nwt_E.jwpub.

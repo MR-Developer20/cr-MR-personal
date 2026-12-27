@@ -93,6 +93,7 @@ add_subdirectory(todo_list)
 add_subdirectory(mini_sqlite)
 add_subdirectory(inkdeck)
 add_subdirectory(jwpub)
+add_subdirectory(jw_library)
 add_subdirectory(txt_to_html)
 
 add_subdirectory(absolute_grayscale)

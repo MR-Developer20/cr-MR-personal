@@ -2,23 +2,25 @@
 
 #include <GfxRenderer.h>
 #include <I18n.h>
+#include <JwpubHtmlSplit.h>
 #include <Logging.h>
 #include <Memory.h>
-#include <TrustedTime.h>
 
 #include <algorithm>
-#include <ctime>
-#include <iterator>
+#include <cstdio>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "BibleActivity.h"
+#include "LanguageTabs.h"
 #include "MappedInputManager.h"
 #include "TodayLibrary.h"
+#include "TodayLibraryActivity.h"
 #include "activities/ActivityManager.h"
 #include "activities/reader/DictionaryDefinitionActivity.h"
 #include "activities/reader/ReaderUtils.h"
+#include "activities/util/ConfirmationActivity.h"
 #include "components/UITheme.h"
 
 namespace fui = freeink::ui;
@@ -27,20 +29,27 @@ namespace {
 
 constexpr int ROW_DAILY_TEXT = 0;
 constexpr int ROW_MEETING = 1;
-constexpr int ROW_BIBLE = 2;
-constexpr int TOUCH_TAB_BAR_HEIGHT = 50;
-// Indexed by bible::Language. In the languages themselves, so not translated.
-constexpr const char* TEXT_LANGUAGES[] = {"English", "Español"};
+constexpr int ROW_WEEKEND = 2;
+constexpr int ROW_BIBLE = 3;
+constexpr int ROW_LIBRARY = 4;
+// Below the viewer's limit for styled text; a study article takes two parts.
+constexpr size_t PART_BYTES = 12 * 1024;
 
-// Today's local date as YYYYMMDD, or 0 while the clock has never been set.
-uint32_t localDateToday() {
-  const int64_t now = trustedtime::trustedNow();
-  if (now == 0) return 0;
-  const time_t t = static_cast<time_t>(now);
-  struct tm local{};
-  if (!localtime_r(&t, &local)) return 0;
-  return static_cast<uint32_t>((local.tm_year + 1900) * 10000 + (local.tm_mon + 1) * 100 + local.tm_mday);
-}
+bool isDaily(std::string_view name) { return Jwpub::datedKindOf(name) == Jwpub::DatedKind::DailyText; }
+bool isWorkbook(std::string_view name) { return Jwpub::datedKindOf(name) == Jwpub::DatedKind::MeetingWorkbook; }
+bool isStudyEdition(std::string_view name) { return Jwpub::datedKindOf(name) == Jwpub::DatedKind::Watchtower; }
+
+// What differs between the three dated rows.
+struct DatedRow {
+  bool (*matches)(std::string_view name);
+  jwlib::Slot slot;
+  StrId hint;
+};
+constexpr DatedRow DATED_ROWS[] = {
+    {isDaily, jwlib::Slot::DailyCurrent, StrId::STR_TODAY_DAILY_TEXT_HINT},
+    {isWorkbook, jwlib::Slot::MidweekCurrent, StrId::STR_TODAY_MEETING_HINT},
+    {isStudyEdition, jwlib::Slot::WeekendCurrent, StrId::STR_TODAY_WEEKEND_HINT},
+};
 
 // Each candidate's database is extracted on first use, so skip files that cannot cover
 // today: keep the two newest files whose names start on or before today (a workbook's
@@ -86,7 +95,9 @@ void TodayActivity::onEnter() {
       this);
   rows[ROW_DAILY_TEXT].label = tr(STR_TODAY_DAILY_TEXT);
   rows[ROW_MEETING].label = tr(STR_TODAY_MEETING);
+  rows[ROW_WEEKEND].label = tr(STR_TODAY_WEEKEND);
   rows[ROW_BIBLE].label = tr(STR_TODAY_BIBLE);
+  rows[ROW_LIBRARY].label = tr(STR_TODAY_LIBRARY);
   for (size_t i = 0; i < rows.size(); ++i) {
     rows[i].actionValue = static_cast<int16_t>(i);
   }
@@ -95,10 +106,12 @@ void TodayActivity::onEnter() {
 }
 
 void TodayActivity::resetStatuses() {
-  const bool clockSet = localDateToday() != 0;
-  statuses[ROW_DAILY_TEXT] = clockSet ? tr(STR_TODAY_DAILY_TEXT_HINT) : tr(STR_TODAY_CLOCK_NOT_SET);
-  statuses[ROW_MEETING] = clockSet ? tr(STR_TODAY_MEETING_HINT) : tr(STR_TODAY_CLOCK_NOT_SET);
+  const bool clockSet = today::localDateToday() != 0;
+  for (int i = ROW_DAILY_TEXT; i <= ROW_WEEKEND; ++i) {
+    statuses[i] = clockSet ? I18N.get(DATED_ROWS[i].hint) : tr(STR_TODAY_CLOCK_NOT_SET);
+  }
   statuses[ROW_BIBLE] = tr(STR_TODAY_BIBLE_HINT);
+  statuses[ROW_LIBRARY] = tr(STR_TODAY_LIBRARY_HINT);
   for (size_t i = 0; i < rows.size(); ++i) {
     rows[i].subtitle = statuses[i].c_str();
   }
@@ -110,6 +123,8 @@ void TodayActivity::activateIndex(const int index) {
   app.clearTapFlash();
   if (index == ROW_BIBLE) {
     openBible();
+  } else if (index == ROW_LIBRARY) {
+    openLibrary(jwlib::Slot::DailyCurrent);
   } else {
     openDated(index);
   }
@@ -155,9 +170,38 @@ void TodayActivity::openBible() {
   startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
 }
 
-void TodayActivity::openDated(const int index) {
-  const uint32_t today = localDateToday();
-  if (today == 0) {
+void TodayActivity::openLibrary(const jwlib::Slot selected) {
+  auto activity = makeUniqueNoThrow<TodayLibraryActivity>(renderer, mappedInput, selected);
+  if (!activity) {
+    LOG_ERR("TODAY", "OOM: Library (%u bytes)", static_cast<unsigned>(sizeof(TodayLibraryActivity)));
+    return;
+  }
+  startActivityForResult(std::move(activity), [this](const ActivityResult&) {
+    // The language can have changed there, and the files.
+    {
+      RenderLock lock(*this);
+      resetStatuses();
+    }
+    requestUpdate();
+  });
+}
+
+void TodayActivity::offerLibrary(const int index, const jwlib::Slot slot) {
+  auto activity = makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, rows[index].label, statuses[index],
+                                                          tr(STR_BACK), tr(STR_TODAY_GO_TO_LIBRARY));
+  if (!activity) {
+    LOG_ERR("TODAY", "OOM: Library offer");
+    return;
+  }
+  startActivityForResult(std::move(activity), [this, slot](const ActivityResult& result) {
+    if (!result.isCancelled) openLibrary(slot);
+    requestUpdate();
+  });
+}
+
+void TodayActivity::openDated(const int index, const int part, const bool atEnd) {
+  const uint32_t date = today::localDateToday();
+  if (date == 0) {
     setStatus(index, tr(STR_TODAY_CLOCK_NOT_SET));
     return;
   }
@@ -172,19 +216,15 @@ void TodayActivity::openDated(const int index) {
     GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
     // Lend the framebuffer's 48 KB to the lookup (the inflate window claims from it).
     GfxRenderer::FrameBufferLoan loan(renderer);
-    files =
-        index == ROW_DAILY_TEXT
-            ? today::findFiles([](std::string_view n) { return Jwpub::datedKindOf(n) == Jwpub::DatedKind::DailyText; })
-            : today::findFiles(
-                  [](std::string_view n) { return Jwpub::datedKindOf(n) == Jwpub::DatedKind::MeetingWorkbook; });
+    files = today::findFiles(DATED_ROWS[index].matches);
     anyFile = !files.empty();
-    orderCandidates(files, today);
+    orderCandidates(files, date);
     Jwpub::DatedEntry upcoming;
     bool readFailed = false;
     for (const auto& path : files) {
       Jwpub book(path, "/.crosspoint");
       Jwpub::DatedEntry candidate;
-      const Jwpub::DatedResult r = book.findDatedEntry(today, candidate);
+      const Jwpub::DatedResult r = book.findDatedEntry(date, candidate);
       if (r == Jwpub::DatedResult::Covering) {
         entry = std::move(candidate);
         result = r;
@@ -206,25 +246,47 @@ void TodayActivity::openDated(const int index) {
   }
 
   if (result != Jwpub::DatedResult::Covering && result != Jwpub::DatedResult::Upcoming) {
-    LOG_INF("TODAY", "No entry for %lu in %zu file(s)", static_cast<unsigned long>(today), files.size());
-    const char* noFile = index == ROW_DAILY_TEXT ? tr(STR_TODAY_NO_ES_FILE) : tr(STR_TODAY_NO_MWB_FILE);
-    setStatus(index, !anyFile                              ? today::missingFileMessage(noFile)
+    LOG_INF("TODAY", "No entry for %lu in %zu file(s)", static_cast<unsigned long>(date), files.size());
+    const StrId noFile = index == ROW_DAILY_TEXT ? StrId::STR_TODAY_NO_ES_FILE
+                         : index == ROW_MEETING  ? StrId::STR_TODAY_NO_MWB_FILE
+                                                 : StrId::STR_TODAY_NO_W_FILE;
+    setStatus(index, !anyFile                              ? today::missingFileMessage(I18N.get(noFile))
                      : result == Jwpub::DatedResult::Error ? tr(STR_TODAY_UNREADABLE)
                                                            : tr(STR_TODAY_NO_ENTRY));
+    offerLibrary(index, DATED_ROWS[index].slot);
     return;
   }
-  setStatus(index, index == ROW_DAILY_TEXT ? tr(STR_TODAY_DAILY_TEXT_HINT) : tr(STR_TODAY_MEETING_HINT));
-  if (result == Jwpub::DatedResult::Upcoming) {
+  setStatus(index, I18N.get(DATED_ROWS[index].hint));
+
+  std::string text;
+  const int parts = jwpub::htmlPart(entry.html, PART_BYTES, part, text);
+  std::string().swap(entry.html);
+  if (result == Jwpub::DatedResult::Upcoming && part == 0) {
     // Pasted into markup as is: the string must not contain '<' or '&'.
-    entry.html.insert(0, std::string("<p><em>") + tr(STR_TODAY_UPCOMING) + "</em></p>");
+    text.insert(0, std::string("<p><em>") + tr(STR_TODAY_UPCOMING) + "</em></p>");
   }
-  auto viewer = makeUniqueNoThrow<DictionaryDefinitionActivity>(renderer, mappedInput, rows[index].label,
-                                                                std::move(entry.html), /*htmlDefinition=*/true);
+  std::string title = rows[index].label;
+  if (parts > 1) {
+    char counter[16];
+    snprintf(counter, sizeof(counter), " (%d/%d)", part + 1, parts);
+    title += counter;
+  }
+  auto viewer = makeUniqueNoThrow<DictionaryDefinitionActivity>(renderer, mappedInput, std::move(title),
+                                                                std::move(text), /*htmlDefinition=*/true);
   if (!viewer) {
     LOG_ERR("TODAY", "OOM: entry viewer");
     return;
   }
-  startActivityForResult(std::move(viewer), [this](const ActivityResult&) { requestUpdate(); });
+  viewer->setParts(part > 0, part + 1 < parts, atEnd);
+  startActivityForResult(std::move(viewer), [this, index, part](const ActivityResult& result) {
+    if (const auto* turn = std::get_if<PageResult>(&result.data)) {
+      // Read again rather than holding the other parts while this one is laid out.
+      const bool back = turn->page == DictionaryDefinitionActivity::PREVIOUS_PART;
+      openDated(index, back ? part - 1 : part + 1, back);
+      return;
+    }
+    requestUpdate();
+  });
 }
 
 void TodayActivity::setStatus(const int index, std::string status) {
@@ -240,45 +302,6 @@ void TodayActivity::onBackButton() { activityManager.goHome(HomeMenuItem::TODAY)
 
 const char* TodayActivity::headerTitle() const { return tr(STR_TODAY); }
 
-void TodayActivity::buildLanguageTabs(UiScreen& screen) const {
-  const auto& metrics = UITheme::getInstance().getMetrics();
-  fui::TabItem tabs[std::size(TEXT_LANGUAGES)];
-  for (size_t i = 0; i < std::size(TEXT_LANGUAGES); ++i) {
-    tabs[i].label = TEXT_LANGUAGES[i];
-    tabs[i].value = static_cast<int16_t>(i);
-    tabs[i].selected = static_cast<size_t>(today::language()) == i;
-  }
-  fui::TabBarProps props;
-  props.tabs = tabs;
-  props.count = std::size(TEXT_LANGUAGES);
-  props.action = ACTION_LANGUAGE;
-  props.inputMask = fui::InputTouch;
-  // Matches the tabs of UiTabListActivity while its list has the focus.
-  props.contentInset = fui::Insets{2, 0, 2, 0};
-  props.divider = true;
-  props.tabStyles.explicitlySet = true;
-  props.tabStyles.normal.foreground = fui::Paint::solid(fui::Color::Black);
-  if (metrics.tabPillFullSlot) {
-    props.text = screen.theme().bodyText;
-    props.tabInset = fui::Insets{4, 4, 7, 4};
-    props.tabStyles.selected.background = fui::Paint::dither(fui::Color::DarkGray);
-    props.tabStyles.selected.foreground = fui::Paint::solid(fui::Color::White);
-    props.tabStyles.selected.radius = screen.theme().listRowRadius;
-  } else {
-    props.text = screen.theme().smallText;
-    props.gap = static_cast<int16_t>(metrics.tabSpacing);
-    props.tabInset = fui::Insets{2, 4, 0, 4};
-    props.selectedUnderline = 2;
-    props.tabStyles.selected.background = fui::Paint::dither(fui::Color::LightGray);
-    props.tabStyles.selected.foreground = fui::Paint::solid(fui::Color::Black);
-  }
-  props.tabStyles.focused = props.tabStyles.active = props.tabStyles.selected;
-  const int preferredHeight = mappedInput.hasTouch() ? TOUCH_TAB_BAR_HEIGHT : metrics.tabBarHeight;
-  const int height = std::max<int>(preferredHeight, screen.target().lineHeight(props.text.font) + 10);
-  fui::tabBar(screen.frame(), screen.takeTop(static_cast<int16_t>(height)), props);
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
-}
-
 void TodayActivity::buildScreen(UiScreen& screen) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
@@ -287,7 +310,7 @@ void TodayActivity::buildScreen(UiScreen& screen) {
                   static_cast<int16_t>(renderer.getScreenWidth() - (safe.x + safe.width)),
                   static_cast<int16_t>(renderer.getScreenHeight() - (safe.y + safe.height) + metrics.buttonHintsHeight),
                   static_cast<int16_t>(safe.x)});
-  buildLanguageTabs(screen);
+  today::buildLanguageTabs(screen, renderer, mappedInput, ACTION_LANGUAGE);
 
   fui::ListProps props;
   props.items = rows.data();

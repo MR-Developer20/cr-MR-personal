@@ -24,6 +24,7 @@
 #include "home/CrashActivity.h"
 #include "home/FileBrowserActivity.h"
 #include "home/HomeActivity.h"
+#include "library/LibraryBleSync.h"
 #include "library/LibraryListActivity.h"
 #include "network/CrossPointWebServerActivity.h"
 #include "network/UsbDriveActivity.h"
@@ -166,9 +167,11 @@ void ActivityManager::loop() {
   }
 
   while (pendingAction != PendingAction::None) {
-    // A to-do sync holds the Bluetooth stack too: cancel it and change screens once it has let go.
-    if (pendingAction != PendingAction::ReplaceForSleep && todosync::active()) {
+    // A to-do sync or library transfer holds the Bluetooth stack too: cancel it and change screens
+    // once it has let go.
+    if (pendingAction != PendingAction::ReplaceForSleep && (todosync::active() || librarysync::active())) {
       todosync::stop(0);
+      librarysync::stop(0);
       return;
     }
     // The page turner's radio gives its heap back before the next screen allocates. Its teardown
